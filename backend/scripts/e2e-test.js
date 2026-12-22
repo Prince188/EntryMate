@@ -178,9 +178,24 @@ async function main() {
   r = await call('POST', `/approvals/${walkInvId}/approve`, { token: HT, body: {} });
   check('HR cannot approve another employee walk-in (403)', r.status === 403);
   r = await call('POST', `/approvals/${walkInvId}/approve`, { token: ET, body: {} });
-  check('host employee approves own walk-in', r.status === 200);
-  r = await call('POST', '/gate/check-in', { token: GT, body: { invitationId: walkInvId, gateId: walkGate._id, via: 'otp' } });
-  check('guard checks in approved walk-in', r.status === 200 && r.json.data.invitation.approvalStatus === 'checked_in', JSON.stringify(r.json).slice(0, 220));
+  check('host employee approves own walk-in with NO OTP/QR pass', r.status === 200 && r.json.data.gatePass === null, JSON.stringify(r.json).slice(0, 200));
+  r = await call('POST', `/visitors/${walkInvId}/regenerate-pass`, { token: ET, body: {} });
+  check('regenerate-pass blocked for walk-in (400 WALK_IN_NO_PASS)', r.status === 400 && r.json.code === 'WALK_IN_NO_PASS');
+  r = await call('POST', '/gate/check-in', { token: GT, body: { invitationId: walkInvId, gateId: walkGate._id, via: 'walk_in' } });
+  check('guard directly checks in approved walk-in without OTP/QR', r.status === 200 && r.json.data.invitation.approvalStatus === 'checked_in', JSON.stringify(r.json).slice(0, 220));
+
+  // Rejected walk-in shows as rejected to the guard (cannot check in)
+  const rejWalk = await call('POST', '/gate/walk-in', {
+    token: GT,
+    body: { visitorName: 'Rejected Walk Guest', visitorPhone: '+91 90000 33334', hostUserId: rohan._id, locationId: surat._id, gateId: walkGate._id, purpose: 'Sales pitch' },
+  });
+  const rejWalkId = rejWalk.json.data.invitation._id;
+  await call('POST', `/approvals/${rejWalkId}/reject`, { token: ET, body: { reason: 'Busy right now' } });
+  const guardExpAfterRej = await call('GET', `/gate/expected?gateId=${walkGate._id}`, { token: GT });
+  const foundRejected = guardExpAfterRej.json.data?.find((x) => x._id === rejWalkId);
+  check('rejected walk-in appears in guard expected list with rejected status & reason', foundRejected?.approvalStatus === 'rejected' && foundRejected?.rejectionReason === 'Busy right now', JSON.stringify(foundRejected || {}).slice(0, 200));
+  const checkInRejected = await call('POST', '/gate/check-in', { token: GT, body: { invitationId: rejWalkId, gateId: walkGate._id, via: 'walk_in' } });
+  check('guard blocked from checking in rejected walk-in (400)', checkInRejected.status === 400);
 
   // 11b. Role-based host/approver auto-lock for employees vs delegation for HR
   r = await call('POST', '/registration-links', { token: ET, body: { linkName: 'Emp Link', locationId: surat._id, assignedApprover: hrL.user._id, hostUserId: hrL.user._id, expiresInDays: 2, maxSubmissions: 1 } });

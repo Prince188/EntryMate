@@ -121,6 +121,19 @@ async function afterApproval(invitation) {
   const loc = await Location.findById(invitation.locationId);
   const gate = await Gate.findById(invitation.gateId);
   const company = await Company.findById(invitation.companyId);
+
+  if (invitation.invitationSource === 'walk_in') {
+    if (host?.email) {
+      await sendEmail({
+        companyId: invitation.companyId, recipient: host.email, type: 'visitor_approved',
+        subject: `Walk-in approved — ${visitor.fullName}`,
+        body: `Hello ${host.fullName},\n\n${visitor.fullName} (${invitation.referenceId}) is approved for walk-in entry at ${gate?.gateName || 'the gate'}. The security guard has been notified to allow entry.\n\n— EntryMate`,
+        referenceId: invitation.referenceId,
+      });
+    }
+    return null;
+  }
+
   const issued = await issueGatePass({ companyId: invitation.companyId, invitation, visitor, company, location: loc, gate, host });
   // host arrival-ready notification
   await sendEmail({
@@ -260,6 +273,9 @@ const getVisitor = asyncHandler(async (req, res) => {
 const regeneratePass = asyncHandler(async (req, res) => {
   const inv = await VisitorInvitation.findOne({ _id: req.params.id, companyId: req.companyId });
   if (!inv) throw new ApiError(404, 'Invitation not found');
+  if (inv.invitationSource === 'walk_in') {
+    throw new ApiError(400, 'Walk-in visitors do not use an OTP or QR gate pass. The guard can admit them directly once approved.', 'WALK_IN_NO_PASS');
+  }
   if (inv.approvalStatus !== 'approved') throw new ApiError(400, 'Only approved invitations can issue a gate pass');
   if (!canAccessInvitation(req.user, inv)) throw new ApiError(403, 'You can only reissue passes for your own invitations');
   const issued = await afterApproval(inv);
@@ -612,7 +628,8 @@ const approve = asyncHandler(async (req, res) => {
   inv.approvedAt = new Date();
   await inv.save();
   const issued = await afterApproval(inv);
-  await audit(req, 'visitor.approved', 'VisitorInvitation', inv._id, { referenceId: inv.referenceId, gateId: inv.gateId });
+  const visitor = await Visitor.findById(inv.visitorId).select('fullName').lean();
+  await audit(req, 'visitor.approved', 'VisitorInvitation', inv._id, { referenceId: inv.referenceId, gateId: inv.gateId, source: inv.invitationSource });
   emitScopedVisitorEvents({
     companyId: req.companyId,
     hostUserId: inv.hostUserId,
@@ -620,18 +637,28 @@ const approve = asyncHandler(async (req, res) => {
     gateIds: [inv.gateId],
     includeGates: true,
     staffEvents: ['visitor:updated', 'approval:decided'],
-    gateEvents: ['gate:expected_updated'],
+    gateEvents: ['gate:expected_updated', 'approval:decided'],
     payload: {
       action: 'approved',
-      title: 'Visit approved',
-      message: `${inv.referenceId} approved for entry`,
+      title: inv.invitationSource === 'walk_in' ? 'Walk-in approved' : 'Visit approved',
+      message: inv.invitationSource === 'walk_in'
+        ? `${visitor?.fullName || inv.referenceId} approved — guard can allow entry`
+        : `${visitor?.fullName || inv.referenceId} approved for entry`,
       referenceId: inv.referenceId,
       invitationId: inv._id,
+      visitorName: visitor?.fullName || '',
+      invitationSource: inv.invitationSource,
       gateId: inv.gateId,
       status: 'approved',
     },
   });
-  res.json({ success: true, data: { invitation: inv, gatePass: { otp: issued.otp, qrToken: issued.qrToken, validUntil: issued.pass.validUntil, otpExpiresAt: issued.pass.otpExpiresAt } } });
+  res.json({
+    success: true,
+    data: {
+      invitation: inv,
+      gatePass: issued ? { otp: issued.otp, qrToken: issued.qrToken, validUntil: issued.pass.validUntil, otpExpiresAt: issued.pass.otpExpiresAt } : null,
+    },
+  });
 });
 
 const reject = asyncHandler(async (req, res) => {
@@ -660,14 +687,16 @@ const reject = asyncHandler(async (req, res) => {
     gateIds: [inv.gateId],
     includeGates: true,
     staffEvents: ['visitor:updated', 'approval:decided'],
-    gateEvents: ['gate:expected_updated'],
+    gateEvents: ['gate:expected_updated', 'approval:decided'],
     payload: {
       action: 'rejected',
-      title: 'Visit rejected',
-      message: `${visitor?.fullName || inv.referenceId} was not approved`,
+      title: inv.invitationSource === 'walk_in' ? 'Walk-in rejected' : 'Visit rejected',
+      message: `${visitor?.fullName || inv.referenceId} was rejected${reason ? ` (${reason})` : ''}`,
       referenceId: inv.referenceId,
       invitationId: inv._id,
       visitorName: visitor?.fullName || '',
+      invitationSource: inv.invitationSource,
+      rejectionReason: reason,
       gateId: inv.gateId,
       status: 'rejected',
     },

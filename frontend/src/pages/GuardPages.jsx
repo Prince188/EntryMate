@@ -52,6 +52,7 @@ export function GateSelector({ gates, gateId, onChange, compact }) {
 export function GuardDashboard() {
   const { gates, gateId, setGateId } = useGuardGates();
   const [data, setData] = useState(null);
+  const [entryBusyId, setEntryBusyId] = useState('');
   const { toast, show } = useToast();
   const load = useCallback(async () => {
     if (!gateId) return;
@@ -60,6 +61,23 @@ export function GuardDashboard() {
   }, [gateId, show]);
   useEffect(() => { load(); }, [load]);
   useSocketEvent(['gate:expected_updated', 'gate:checked_in', 'gate:checked_out', 'gate:updated', 'approval:decided', 'visitor:updated'], load);
+
+  const giveWalkInEntry = async (inv) => {
+    setEntryBusyId(inv._id);
+    try {
+      await client.post('/gate/check-in', {
+        invitationId: inv._id,
+        gateId: inv.gateId?._id || inv.gateId || gateId,
+        via: 'walk_in',
+      });
+      show(`${inv.visitorId?.fullName || 'Walk-in visitor'} checked in`);
+      load();
+    } catch (e) {
+      show(apiErrorMessage(e, 'Could not check in walk-in'), 'error');
+    } finally {
+      setEntryBusyId('');
+    }
+  };
   return (
     <div className="role-dashboard guard-dashboard space-y-4 max-w-3xl mx-auto">
       <div>
@@ -77,18 +95,39 @@ export function GuardDashboard() {
             <StatCard animated icon={Users} label="Currently inside" value={data.currentlyInside} />
           </div>
           <Card className="dashboard-panel p-4">
-            <h3 className="font-bold text-zinc-900">Expected today</h3>
+            <h3 className="font-bold text-zinc-900">Expected &amp; walk-ins today</h3>
             {data.expectedToday?.length ? (
               <div className="mt-2 divide-y divide-zinc-200">
-                {data.expectedToday.slice(0, 8).map((inv) => (
-                  <div key={inv._id} className="flex items-center justify-between gap-3 py-2.5">
-                    <span className="min-w-0"><span className="block truncate text-sm font-semibold text-zinc-900">{inv.visitorId?.fullName}</span><span className="block text-xs text-zinc-500">Meets {inv.hostUserId?.fullName} · {inv.expectedArrival}</span></span>
-                    <Badge status={inv.approvalStatus} />
-                  </div>
-                ))}
+                {data.expectedToday.slice(0, 8).map((inv) => {
+                  const isWalkIn = inv.invitationSource === 'walk_in';
+                  return (
+                    <div key={inv._id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-zinc-900">
+                          {inv.visitorId?.fullName}
+                          {isWalkIn && <span className="ml-2 rounded bg-[#F3F6F9] border border-[#DCE5EE] px-1.5 py-0.5 text-[10px] font-medium text-[#243B5A]">Walk-in</span>}
+                        </span>
+                        <span className="block text-xs text-zinc-500">
+                          Meets {inv.hostUserId?.fullName} · {inv.expectedArrival}
+                          {inv.approvalStatus === 'rejected' && inv.rejectionReason ? ` · Reason: ${inv.rejectionReason}` : ''}
+                        </span>
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Badge status={inv.approvalStatus}>
+                          {isWalkIn && inv.approvalStatus === 'approved' ? 'Entry approved' : isWalkIn && inv.approvalStatus === 'rejected' ? 'Entry rejected' : undefined}
+                        </Badge>
+                        {isWalkIn && inv.approvalStatus === 'approved' && (
+                          <Button className="!px-3 !py-1.5 !text-xs" loading={entryBusyId === inv._id} onClick={() => giveWalkInEntry(inv)}>
+                            <UserCheck className="h-3.5 w-3.5" /> Give entry
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
                 {data.expectedToday.length > 8 && <Link to="/guard/expected" className="block pt-2 text-center text-sm font-semibold text-zinc-900">View all {data.expectedToday.length} expected</Link>}
               </div>
-            ) : <p className="mt-2 text-sm text-zinc-500">No approved visitors expected at this gate today.</p>}
+            ) : <p className="mt-2 text-sm text-zinc-500">No approved visitors or walk-ins at this gate today.</p>}
           </Card>
           <Card className="dashboard-panel p-4">
             <h3 className="font-bold text-zinc-900">Recent activity</h3>
@@ -292,37 +331,78 @@ export function GuardExpectedPage() {
   const { gates, gateId, setGateId } = useGuardGates();
   const [items, setItems] = useState(null);
   const [search, setSearch] = useState('');
+  const [entryBusyId, setEntryBusyId] = useState('');
+  const { toast, show } = useToast();
   const load = useCallback(async () => {
     if (!gateId) return;
     try { setItems(await fetchAll('/gate/expected', { gateId })); } catch { setItems([]); }
   }, [gateId]);
   useEffect(() => { load(); }, [load]);
   useSocketEvent(['gate:expected_updated', 'gate:checked_in', 'approval:decided', 'visitor:updated'], load);
+
+  const giveWalkInEntry = async (inv) => {
+    setEntryBusyId(inv._id);
+    try {
+      await client.post('/gate/check-in', {
+        invitationId: inv._id,
+        gateId: inv.gateId?._id || inv.gateId || gateId,
+        via: 'walk_in',
+      });
+      show(`${inv.visitorId?.fullName || 'Walk-in visitor'} checked in`);
+      load();
+    } catch (e) {
+      show(apiErrorMessage(e, 'Could not check in walk-in'), 'error');
+    } finally {
+      setEntryBusyId('');
+    }
+  };
+
   const visible = (items || []).filter((inv) => !search || `${inv.visitorId?.fullName} ${inv.referenceId}`.toLowerCase().includes(search.toLowerCase()));
   return (
     <div className="space-y-4 max-w-3xl mx-auto">
-      <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Expected Visitors Today</h1><p className="text-sm text-zinc-500">{fmtDate(new Date())} at your gate.</p></div>
+      <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Expected Visitors &amp; Walk-ins Today</h1><p className="text-sm text-zinc-500">{fmtDate(new Date())} at your gate. Walk-ins can be admitted directly once approved.</p></div>
       <GateSelector gates={gates} gateId={gateId} onChange={setGateId} compact />
       <div className="relative"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" /><Input placeholder="Search name or reference…" value={search} onChange={(e) => setSearch(e.target.value)} className="!pl-10 !py-3" /></div>
       <Card>
         {items === null ? <Spinner /> : visible.length === 0 ? (
-          <EmptyState icon={Eye} title="Nobody expected" message="Approved visitors for this gate will appear here. Walk-ins can be registered from the Walk-in tab." />
+          <EmptyState icon={Eye} title="Nobody expected" message="Approved visitors and walk-ins for this gate will appear here." />
         ) : (
           <div className="divide-y divide-zinc-200">
-            {visible.map((inv) => (
-              <div key={inv._id} className="flex items-center gap-3 p-4">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-500/10 text-zinc-900 text-sm font-bold">{(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>
-                <div className="flex-1 min-w-0">
-                  <p className="truncate font-semibold text-zinc-900">{inv.visitorId?.fullName}</p>
-                  <p className="text-xs text-zinc-500 truncate">Meets {inv.hostUserId?.fullName}{inv.expectedArrival ? ` · ${inv.expectedArrival}` : ''}</p>
+            {visible.map((inv) => {
+              const isWalkIn = inv.invitationSource === 'walk_in';
+              return (
+                <div key={inv._id} className="flex flex-wrap items-center gap-3 p-4">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-500/10 text-zinc-900 text-sm font-bold">{(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>
+                  <div className="flex-1 min-w-[180px]">
+                    <p className="truncate font-semibold text-zinc-900">
+                      {inv.visitorId?.fullName}
+                      {isWalkIn && <span className="ml-2 rounded bg-[#F3F6F9] border border-[#DCE5EE] px-1.5 py-0.5 text-[10px] font-medium text-[#243B5A]">Walk-in</span>}
+                    </p>
+                    <p className="text-xs text-zinc-500 truncate">Meets {inv.hostUserId?.fullName}{inv.expectedArrival ? ` · ${inv.expectedArrival}` : ''} · <span className="font-mono">{inv.referenceId}</span></p>
+                    {inv.approvalStatus === 'rejected' && (
+                      <p className="mt-1 text-xs font-medium text-[#991B1B]">
+                        Entry rejected{inv.rejectionReason ? `: ${inv.rejectionReason}` : ' by host — do not admit'}
+                      </p>
+                    )}
+                  </div>
+                  <Badge status={inv.approvalStatus}>
+                    {isWalkIn && inv.approvalStatus === 'approved' ? 'Entry approved' : isWalkIn && inv.approvalStatus === 'rejected' ? 'Entry rejected' : undefined}
+                  </Badge>
+                  {isWalkIn && inv.approvalStatus === 'approved' && (
+                    <Button className="!px-3.5 !py-2" loading={entryBusyId === inv._id} onClick={() => giveWalkInEntry(inv)}>
+                      <UserCheck className="h-4 w-4" /> Give entry
+                    </Button>
+                  )}
+                  {!isWalkIn && inv.approvalStatus === 'approved' && (
+                    <Link to="/guard/verify"><Button className="!px-3.5 !py-2">Verify</Button></Link>
+                  )}
                 </div>
-                <Badge status={inv.approvalStatus} />
-                {inv.approvalStatus === 'approved' && <Link to="/guard/verify"><Button className="!px-3.5 !py-2">Verify</Button></Link>}
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Card>
+      <Toast toast={toast} />
     </div>
   );
 }
@@ -436,9 +516,44 @@ export function GuardWalkInPage() {
   };
   const [form, setForm] = useState(emptyWalkIn);
   const [result, setResult] = useState(null);
+  const [liveDecision, setLiveDecision] = useState(null);
+  const [entryBusy, setEntryBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const { toast, show } = useToast();
+
+  useSocketEvent(['approval:decided', 'gate:expected_updated', 'gate:checked_in'], (payload) => {
+    if (!result?.invitation?._id || !payload?.invitationId) return;
+    if (String(payload.invitationId) !== String(result.invitation._id)) return;
+    if (payload.status === 'approved') {
+      setLiveDecision({ status: 'approved', message: payload.message || 'Entry approved by host' });
+      show('Walk-in approved — you can allow entry now');
+    } else if (payload.status === 'rejected') {
+      setLiveDecision({ status: 'rejected', reason: payload.rejectionReason || '', message: payload.message || 'Entry rejected by host' });
+      show('Walk-in entry was rejected', 'error');
+    } else if (payload.status === 'checked_in') {
+      setLiveDecision({ status: 'checked_in', message: 'Checked in — visitor is inside' });
+    }
+  });
+
+  const giveEntryNow = async () => {
+    if (!result?.invitation?._id) return;
+    setEntryBusy(true);
+    try {
+      const { data } = await client.post('/gate/check-in', {
+        invitationId: result.invitation._id,
+        gateId: form.gateId || gateId,
+        via: 'walk_in',
+      });
+      setResult((r) => ({ ...r, log: data.data.log, invitation: data.data.invitation }));
+      setLiveDecision({ status: 'checked_in', message: 'Checked in — visitor is inside' });
+      show('Visitor checked in');
+    } catch (e) {
+      show(apiErrorMessage(e, 'Could not check in visitor'), 'error');
+    } finally {
+      setEntryBusy(false);
+    }
+  };
 
   useEffect(() => {
     fetchAll('/users').then((us) => setEmployees(us.filter((u) => COMPANY_STAFF_ROLES.includes(u.role) && u.status !== 'suspended'))).catch(() => {});
@@ -499,20 +614,40 @@ export function GuardWalkInPage() {
           {result.log ? (
             <>
               <CheckCircle2 className="mx-auto h-14 w-14 text-zinc-900" />
-              <h2 className="mt-3 text-xl font-bold text-zinc-900">Walk-in approved & checked in</h2>
+              <h2 className="mt-3 text-xl font-bold text-zinc-900">Walk-in approved &amp; checked in</h2>
               <p className="mt-1 text-sm text-zinc-500">{result.visitor?.fullName} is now inside. Reference {result.invitation?.referenceId}.</p>
+            </>
+          ) : liveDecision?.status === 'approved' ? (
+            <>
+              <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
+              <h2 className="mt-3 text-[18px] font-semibold text-[#243B5A]">Entry approved!</h2>
+              <p className="mt-1 text-sm text-zinc-600">Reference <b className="font-mono">{result.invitation?.referenceId}</b> · {result.visitor?.fullName} is approved by the host.</p>
+              <p className="mt-1 text-xs text-zinc-500">No OTP or QR needed — click below to allow entry and check them in.</p>
+              <div className="mt-4">
+                <Button loading={entryBusy} onClick={giveEntryNow} className="!px-5 !py-3">
+                  <UserCheck className="h-4 w-4" /> Give entry &amp; check in
+                </Button>
+              </div>
+            </>
+          ) : liveDecision?.status === 'rejected' ? (
+            <>
+              <XCircle className="mx-auto h-12 w-12 text-[#991B1B]" />
+              <h2 className="mt-3 text-[18px] font-semibold text-[#991B1B]">Entry rejected</h2>
+              <p className="mt-1 text-sm text-zinc-600">Reference <b className="font-mono">{result.invitation?.referenceId}</b> · {result.visitor?.fullName} was not approved.</p>
+              {liveDecision.reason && <p className="mt-1 text-sm font-medium text-[#991B1B]">Reason: {liveDecision.reason}</p>}
+              <p className="mt-1 text-xs text-zinc-500">Do not admit this visitor.</p>
             </>
           ) : (
             <>
               <Clock className="mx-auto h-12 w-12 text-[#243B5A]" />
               <h2 className="mt-3 text-[18px] font-semibold text-[#243B5A]">Approval requested</h2>
               <p className="mt-1 text-sm text-zinc-600">Reference <b className="font-mono">{result.invitation?.referenceId}</b> · {result.visitor?.fullName} is waiting at your gate.</p>
-              <p className="mt-2 text-sm text-zinc-500">The host has been notified. Watch <b>Approvals</b> (host side) — once approved, the visitor will appear under <b>Expected</b> and you can verify & check them in. If the host is nearby, ask them to open EntryMate → Approvals.</p>
+              <p className="mt-2 text-sm text-zinc-500">No OTP or QR is needed for walk-ins. As soon as the host approves or rejects, the decision will appear live here and under <b>Expected</b>.</p>
             </>
           )}
           <div className="mt-5 flex flex-wrap justify-center gap-2">
             <Link to="/guard/expected"><Button variant="secondary"><Eye className="h-4 w-4" /> View Expected</Button></Link>
-            <Button onClick={() => { setResult(null); setForm({ ...emptyWalkIn, locationId: form.locationId, gateId: form.gateId }); }}>Register another</Button>
+            <Button onClick={() => { setResult(null); setLiveDecision(null); setForm({ ...emptyWalkIn, locationId: form.locationId, gateId: form.gateId }); }}>Register another</Button>
           </div>
         </Card>
       ) : (

@@ -85,8 +85,12 @@ export function CompanyDashboard() {
     try {
       const gateId = inv.gateId?._id || inv.gateId;
       const { data: res } = await client.post(`/approvals/${inv._id}/approve`, gateId ? { gateId } : {});
-      show(`Approved ${inv.visitorId?.fullName || inv.referenceId}. Gate pass issued.`);
-      setIssuedPass({ ...res.data.gatePass, referenceId: inv.referenceId, invitation: inv });
+      if (res.data.gatePass) {
+        show(`Approved ${inv.visitorId?.fullName || inv.referenceId}. Gate pass issued.`);
+        setIssuedPass({ ...res.data.gatePass, referenceId: inv.referenceId, invitation: inv });
+      } else {
+        show(`Approved ${inv.visitorId?.fullName || inv.referenceId}. Guard notified to allow entry.`);
+      }
       load();
     } catch (e) {
       show(apiErrorMessage(e, 'Could not approve request'), 'error');
@@ -326,7 +330,9 @@ export function CompanyDashboard() {
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        {canViewPass ? (
+                        {inv.invitationSource === 'walk_in' ? (
+                          <Badge status="approved">Walk-in approved</Badge>
+                        ) : canViewPass ? (
                           <Button variant="secondary" className="!px-2.5 !py-1.5 !text-[12px]" onClick={() => viewExpectedPass(inv)}>
                             <RefreshCw className="h-3.5 w-3.5" /> Pass
                           </Button>
@@ -532,7 +538,7 @@ export function VisitorsPage() {
                     <td className={tdCls}>
                       <div className="flex gap-1.5">
                         <button onClick={() => setSelected(inv)} className="rounded-md border border-[#DCE5EE] bg-white p-1.5 text-[#243B5A] hover:bg-[#F3F6F9] transition-colors" title="View details"><Eye className="h-3.5 w-3.5" /></button>
-                        {inv.approvalStatus === 'approved' && <button onClick={() => viewPass(inv)} className="rounded-md border border-[#DCE5EE] bg-white p-1.5 text-[#243B5A] hover:bg-[#F3F6F9] transition-colors" title="View / reissue gate pass"><RefreshCw className="h-3.5 w-3.5" /></button>}
+                        {inv.approvalStatus === 'approved' && inv.invitationSource !== 'walk_in' && <button onClick={() => viewPass(inv)} className="rounded-md border border-[#DCE5EE] bg-white p-1.5 text-[#243B5A] hover:bg-[#F3F6F9] transition-colors" title="View / reissue gate pass"><RefreshCw className="h-3.5 w-3.5" /></button>}
                         {['pending_approval', 'approved', 'draft'].includes(inv.approvalStatus) && <button onClick={() => setCancelTarget(inv)} className="rounded-md border border-[#DCE5EE] bg-white p-1.5 text-[#991B1B] hover:bg-red-50 transition-colors" title="Cancel invitation"><Ban className="h-3.5 w-3.5" /></button>}
                       </div>
                     </td>
@@ -577,7 +583,7 @@ export function VisitorsPage() {
                 <p className="text-zinc-600">Check-in: {fmtDateTime(selected.log.checkInTime)} · Check-out: {selected.log.checkOutTime ? fmtDateTime(selected.log.checkOutTime) : 'Still inside'}</p>
               </div>
             )}
-            {selected.approvalStatus === 'approved' && <div className="sm:col-span-2"><Button onClick={() => { setSelected(null); viewPass(selected); }}><RefreshCw className="h-4 w-4" /> View / reissue OTP & QR pass</Button></div>}
+            {selected.approvalStatus === 'approved' && selected.invitationSource !== 'walk_in' && <div className="sm:col-span-2"><Button onClick={() => { setSelected(null); viewPass(selected); }}><RefreshCw className="h-4 w-4" /> View / reissue OTP & QR pass</Button></div>}
             {selected.approvalStatus === 'checked_in' && (isCompanyAdmin || String(selected.hostUserId?._id || selected.hostUserId) === String(user?._id)) && (
               <div className="sm:col-span-2">
                 <Button
@@ -1076,8 +1082,12 @@ export function ApprovalsPage() {
     try {
       const selectedGateId = gateChoices[inv._id] || inv.gateId?._id || inv.gateId;
       const { data } = await client.post(`/approvals/${inv._id}/approve`, selectedGateId ? { gateId: selectedGateId } : {});
-      show(`Approved ${inv.visitorId?.fullName}. Gate pass issued.`);
-      setIssuedPass({ ...data.data.gatePass, referenceId: inv.referenceId, invitation: inv });
+      if (data.data.gatePass) {
+        show(`Approved ${inv.visitorId?.fullName}. Gate pass issued.`);
+        setIssuedPass({ ...data.data.gatePass, referenceId: inv.referenceId, invitation: inv });
+      } else {
+        show(`Approved ${inv.visitorId?.fullName}. Guard notified to allow entry.`);
+      }
       load();
     } catch (e) { show(apiErrorMessage(e, 'Could not approve'), 'error'); }
     finally { setBusy(false); }
