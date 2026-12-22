@@ -471,9 +471,10 @@ const extendSubscription = asyncHandler(async (req, res) => {
   if (sub.subscriptionStatus === 'expired') sub.subscriptionStatus = 'active';
   await recordPeriod(sub, 'renewal', null, { startDate: periodStart });
   const company = await Company.findById(sub.companyId);
+  const billingMonths = sub.billingCycle === 'annual' ? (months / 12) : months;
   const baseAmount = plan.isCustom
-    ? Number(sub.amount || 0) * months
-    : (sub.billingCycle === 'annual' ? Number(plan.annualPrice || 0) : Number(plan.monthlyPrice || 0)) * months;
+    ? Number(sub.amount || 0) * billingMonths
+    : (sub.billingCycle === 'annual' ? Number(plan.annualPrice || 0) : Number(plan.monthlyPrice || 0)) * billingMonths;
   const amounts = calculateInvoiceAmounts(baseAmount);
   await Invoice.create({
     companyId: sub.companyId,

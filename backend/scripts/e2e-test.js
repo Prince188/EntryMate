@@ -457,6 +457,12 @@ async function main() {
   const subAfterReplay = await require('../src/models/Subscription').Subscription.findOne({ companyId: companyA._id }).lean();
   check('replayed PAYMENT_SUCCESS_WEBHOOK is idempotent (no duplicate SubscriptionPeriod, same endDate, invoice unchanged)', replay.status === 200 && replay.json.success === true && pgCountAfterReplay === pgCountAfter2 && inv2AfterReplay.invoiceNumber === inv2AfterHook.invoiceNumber && new Date(subAfterReplay.endDate).getTime() === new Date(subAfterHook.endDate).getTime(), JSON.stringify({ replay: replay.json, pgBefore: pgCountAfter2, pgAfter: pgCountAfterReplay }).slice(0, 260));
 
+  // Super Admin extends the annual subscription by 12 months -> invoice must charge one annual price, not 12x
+  r = await call('PATCH', `/admin/subscriptions/${subAfterHook._id}/extend`, { token: ST, body: { months: 12 } });
+  const annualRenewalInv = await Invoice.findOne({ companyId: companyA._id, paymentGateway: 'manual', action: 'renew' }).sort({ createdAt: -1 }).lean();
+  const subAfterAnnualExtend = await require('../src/models/Subscription').Subscription.findOne({ companyId: companyA._id }).lean();
+  check('extending an annual subscription by 12 months charges annualPrice once (not 12x)', r.status === 200 && r.json.data?.billingCycle === 'annual' && new Date(subAfterAnnualExtend.endDate).getTime() > new Date(subAfterHook.endDate).getTime() && annualRenewalInv?.status === 'paid' && annualRenewalInv?.paymentGateway === 'manual' && annualRenewalInv?.action === 'renew' && annualRenewalInv?.planName === 'Growth' && annualRenewalInv?.billingCycle === 'annual' && annualRenewalInv?.subtotal === 19990 && annualRenewalInv?.gstRate === 18 && annualRenewalInv?.gstAmount === 3598 && annualRenewalInv?.totalAmount === 23588 && annualRenewalInv?.amount === 23588, JSON.stringify({ status: r.status, inv: annualRenewalInv, endBefore: subAfterHook.endDate, endAfter: subAfterAnnualExtend?.endDate }).slice(0, 420));
+
   // Webhook: failed payment marks pending invoice failed (renew has zero credit)
   r = await call('POST', '/billing/checkout-order', { token: OAT, body: { planSlug: 'starter', billingCycle: 'monthly', action: 'renew' } });
   const cfOrder3 = r.json.data;
