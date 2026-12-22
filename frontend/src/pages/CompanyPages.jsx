@@ -13,7 +13,7 @@ import { companyDestinations } from '../components/companyDestinations';
 import AnimatedNumber from '../components/AnimatedNumber';
 import LinkDetailsModal from '../components/LinkDetailsModal';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Textarea, Toast, inputCls, tdCls, thCls, useToast } from '../components/ui';
-import { IN_RUPEE, fmtDate, fmtDateTime, todayISO, statusLabel, formatIdProof, formatAccompanying, COMPANY_STAFF_ROLES, isHrOrManager } from '../utils/format';
+import { IN_RUPEE, fmtDate, fmtDateTime, durationMins, todayISO, statusLabel, formatIdProof, formatAccompanying, COMPANY_STAFF_ROLES, isHrOrManager } from '../utils/format';
 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
@@ -43,6 +43,9 @@ export function CompanyDashboard() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [date, setDate] = useState('');
+  const [exitTarget, setExitTarget] = useState(null);
+  const [exiting, setExiting] = useState(false);
+  const { toast, show } = useToast();
   const isAdmin = user?.role === 'company_admin';
   const isManager = isHrOrManager(user?.role);
   const canManage = isAdmin || isManager;
@@ -55,6 +58,23 @@ export function CompanyDashboard() {
   }, [date]);
   useEffect(() => { load(); }, [load]);
   useSocketEvent(['visitor:updated', 'approval:new', 'approval:decided', 'gate:checked_in', 'gate:checked_out', 'gate:updated'], load);
+
+  const exitVisitor = async () => {
+    if (!exitTarget) return;
+    const invId = exitTarget.invitation?._id || exitTarget.visitorInvitationId?._id || exitTarget.visitorInvitationId;
+    if (!invId) return;
+    setExiting(true);
+    try {
+      await client.post(`/visitors/${invId}/check-out`, {});
+      show(`${exitTarget.visitorId?.fullName || 'Visitor'} checked out`);
+      setExitTarget(null);
+      load();
+    } catch (e) {
+      show(apiErrorMessage(e, 'Could not exit visitor'), 'error');
+    } finally {
+      setExiting(false);
+    }
+  };
   return (
     <div className="company-dashboard role-dashboard">
       <div className="dashboard-heading">
@@ -78,6 +98,77 @@ export function CompanyDashboard() {
             <StatCard animated icon={Clock} label="Currently inside" value={data.currentlyInside} sub="Live count" />
             <StatCard animated icon={Hourglass} label="Pending approvals" value={data.pendingApprovals} sub="Awaiting review" />
           </div>
+
+          <Card className="mt-5 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE5EE]">
+              <div>
+                <h3 className="text-[15px] font-semibold text-[#243B5A] flex items-center gap-2">
+                  Currently in meeting (Inside)
+                  <span className="inline-flex items-center justify-center rounded-full bg-[#F3F6F9] border border-[#DCE5EE] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#243B5A]">
+                    {data.currentlyInside}
+                  </span>
+                </h3>
+                <p className="text-[12px] text-[#52647A]">
+                  {isAdmin
+                    ? 'Visitors currently on premises. You can end any meeting to mark them checked out.'
+                    : 'Your visitors currently inside. End a meeting when they leave.'}
+                </p>
+              </div>
+              <Link to="/app/visitors?status=checked_in" className="text-[12px] font-medium text-[#416B95] hover:underline">
+                View all visitors
+              </Link>
+            </div>
+            {data.insideVisitors?.length ? (
+              <div className="divide-y divide-[#DCE5EE]">
+                {data.insideVisitors.map((log) => {
+                  const inv = log.invitation;
+                  const host = inv?.hostUserId;
+                  const isOwnMeeting = host?._id && user?._id && String(host._id) === String(user._id);
+                  return (
+                    <div key={log._id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        {log.visitorId?.photograph ? (
+                          <img src={log.visitorId.photograph} alt="" className="h-10 w-10 shrink-0 rounded-md object-cover border border-[#DCE5EE]" />
+                        ) : (
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] text-[12px] font-medium">
+                            {(log.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-semibold text-[#243B5A] truncate">
+                            {log.visitorId?.fullName}
+                            {log.visitorId?.organization && <span className="font-normal text-[#52647A]"> · {log.visitorId.organization}</span>}
+                          </p>
+                          <p className="text-[12px] text-[#52647A] truncate">
+                            {isOwnMeeting ? 'Your meeting' : `Meeting with ${host?.fullName || '—'}`}
+                            {inv?.purpose ? ` · ${inv.purpose}` : ''}
+                          </p>
+                          <p className="text-[11px] text-[#52647A] flex flex-wrap items-center gap-x-2.5 mt-0.5">
+                            <span className="font-medium text-[#243B5A]">{durationMins(log.checkInTime)}</span>
+                            <span>In {fmtDateTime(log.checkInTime)}</span>
+                            {log.entryGateId?.gateName && <span>{log.entryGateId.gateName}</span>}
+                            {inv?.referenceId && <span className="font-mono">{inv.referenceId}</span>}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Badge status="checked_in">Inside</Badge>
+                        {log.canExit && (
+                          <Button variant="secondary" onClick={() => setExitTarget(log)}>
+                            <LogOutIcon className="h-3.5 w-3.5" /> Exit visitor
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="py-5 text-center text-[13px] text-[#52647A]">
+                No visitors are currently in a meeting inside the premises.
+              </p>
+            )}
+          </Card>
 
         </>
       )}
@@ -148,6 +239,16 @@ export function CompanyDashboard() {
           </div>
         </>
       )}
+      <ConfirmModal
+        open={!!exitTarget}
+        onClose={() => setExitTarget(null)}
+        onConfirm={exitVisitor}
+        loading={exiting}
+        title="Exit this visitor?"
+        message={`Mark ${exitTarget?.visitorId?.fullName || 'this visitor'} (${exitTarget?.invitation?.referenceId || ''}) as checked out and end the meeting now?`}
+        confirmLabel="Confirm exit"
+      />
+      <Toast toast={toast} />
     </div>
   );
 }
@@ -293,6 +394,29 @@ export function VisitorsPage() {
               </div>
             )}
             {selected.approvalStatus === 'approved' && <div className="sm:col-span-2"><Button onClick={() => { setSelected(null); viewPass(selected); }}><RefreshCw className="h-4 w-4" /> View / reissue OTP & QR pass</Button></div>}
+            {selected.approvalStatus === 'checked_in' && (isCompanyAdmin || String(selected.hostUserId?._id || selected.hostUserId) === String(user?._id)) && (
+              <div className="sm:col-span-2">
+                <Button
+                  variant="secondary"
+                  loading={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await client.post(`/visitors/${selected._id}/check-out`, {});
+                      show(`${selected.visitorId?.fullName || 'Visitor'} checked out`);
+                      setSelected(null);
+                      load(meta?.page || 1);
+                    } catch (e) {
+                      show(apiErrorMessage(e, 'Could not exit visitor'), 'error');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <LogOutIcon className="h-4 w-4" /> End meeting &amp; exit visitor
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Modal>

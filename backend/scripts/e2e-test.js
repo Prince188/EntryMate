@@ -398,6 +398,30 @@ async function main() {
   const [hostInEv, guardInEv] = await Promise.all([checkInHostWait, checkInGuardWait]);
   check('Socket.IO host & guard receive gate:checked_in', rtCheckIn.status === 200 && hostInEv?.status === 'checked_in' && guardInEv?.status === 'checked_in');
 
+  // 19. Dashboard insideVisitors list + host/admin exit from main screen
+  const empDash = await call('GET', '/companies/dashboard', { token: ET });
+  const insideItem = empDash.json.data?.insideVisitors?.find((x) => x.invitation?._id === rtWalkIn.json.data.invitation._id);
+  check('company dashboard lists currently inside visitor with canExit for host', empDash.status === 200 && !!insideItem && insideItem.canExit === true, JSON.stringify(empDash.json.data?.insideVisitors || []).slice(0, 200));
+
+  // HR (not the meeting host and not company_admin) cannot exit someone else's meeting
+  const hrExitOther = await call('POST', `/visitors/${rtWalkIn.json.data.invitation._id}/check-out`, { token: HT, body: {} });
+  check('non-host HR blocked from exiting another host meeting (403)', hrExitOther.status === 403 && hrExitOther.json.code === 'FORBIDDEN');
+
+  // Host exits their own visitor -> guard receives gate:checked_out
+  const staffOutGuardWait = waitEvent(sockGuard, 'gate:checked_out');
+  const hostExitRes = await call('POST', `/visitors/${rtWalkIn.json.data.invitation._id}/check-out`, { token: ET, body: {} });
+  const guardOutEv = await staffOutGuardWait;
+  check('host can exit visitor from dashboard & guard gets Socket.IO gate:checked_out', hostExitRes.status === 200 && hostExitRes.json.data?.invitation?.approvalStatus === 'checked_out' && guardOutEv?.status === 'checked_out');
+
+  // Admin can exit any employee's inside visitor
+  const admInv = await call('POST', '/visitors/invitations', {
+    token: ET,
+    body: { visitorName: 'Admin Exit Guest', visitorPhone: '+91 90000 66666', gateId: visitorGate._id, visitDate: todayStr, purpose: 'Admin exit test' },
+  });
+  await call('POST', '/gate/check-in', { token: GT, body: { invitationId: admInv.json.data.invitation._id, gateId: visitorGate._id, via: 'otp' } });
+  const admExitRes = await call('POST', `/visitors/${admInv.json.data.invitation._id}/check-out`, { token: AT, body: {} });
+  check('company admin can exit any inside visitor from dashboard', admExitRes.status === 200 && admExitRes.json.data?.invitation?.approvalStatus === 'checked_out');
+
   await new Promise((r) => setTimeout(r, 150));
   check('Socket.IO tenant isolation: Company A received zero ABC events', !tenantALeaked);
 

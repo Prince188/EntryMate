@@ -393,6 +393,76 @@ const manualCheckOut = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { invitation: inv, log } });
 });
 
+// Staff/host or admin exit from company main screen / visitors page
+const staffCheckOut = asyncHandler(async (req, res) => {
+  const { note = '' } = z.object({ note: z.string().trim().max(300).optional().default('') }).parse(req.body || {});
+  const inv = await VisitorInvitation.findOne({ _id: req.params.id, companyId: req.companyId });
+  if (!inv) throw new ApiError(404, 'Invitation not found');
+  const isAdminWide = ['company_admin', 'super_admin'].includes(req.user.role);
+  const isHost = inv.hostUserId && String(inv.hostUserId) === String(req.user._id);
+  if (!isAdminWide && !isHost) {
+    throw new ApiError(403, 'Only a Company Admin or the meeting host can exit this visitor', 'FORBIDDEN');
+  }
+  if (inv.approvalStatus !== 'checked_in') throw new ApiError(400, 'Visitor is not currently checked in', 'NOT_INSIDE');
+
+  const now = new Date();
+  const updated = await VisitorInvitation.findOneAndUpdate(
+    { _id: inv._id, approvalStatus: 'checked_in' },
+    { approvalStatus: 'checked_out' },
+    { new: true }
+  );
+  if (!updated) throw new ApiError(400, 'Visitor is not currently checked in', 'NOT_INSIDE');
+
+  const log = await VisitorLog.findOneAndUpdate(
+    { visitorInvitationId: inv._id },
+    {
+      checkOutTime: now,
+      checkedOutBy: req.user._id,
+      exitGateId: inv.gateId,
+      status: 'checked_out',
+      manualCorrection: note || `Checked out from dashboard by ${req.user.fullName} (${req.user.role.replace(/_/g, ' ')})`,
+    },
+    { new: true }
+  );
+  await audit(req, 'gate.staff_checkout', 'VisitorLog', log?._id, { referenceId: inv.referenceId, role: req.user.role, note, branchId: inv.locationId }, { branchId: inv.locationId });
+
+  const [visitor, host] = await Promise.all([
+    Visitor.findById(inv.visitorId).select('fullName').lean(),
+    User.findById(inv.hostUserId).select('fullName email').lean(),
+  ]);
+  if (host?.email && String(host._id) !== String(req.user._id)) {
+    await sendEmail({
+      companyId: req.companyId,
+      recipient: host.email,
+      type: 'visitor_checked_out',
+      subject: `Visitor checked out — ${visitor?.fullName || ''}`,
+      body: `Hello ${host.fullName},\n\n${visitor?.fullName || 'Your visitor'} (${inv.referenceId}) was marked checked out by ${req.user.fullName} at ${now.toLocaleString()}.\n\n— EntryMate`,
+      referenceId: inv.referenceId,
+    });
+  }
+
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: inv.hostUserId,
+    createdBy: inv.createdBy,
+    gateIds: [inv.gateId, log?.entryGateId],
+    includeGates: true,
+    staffEvents: ['visitor:updated', 'gate:checked_out'],
+    gateEvents: ['gate:checked_out', 'gate:expected_updated'],
+    payload: {
+      action: 'staff_checkout',
+      title: 'Visitor checked out',
+      message: `${visitor?.fullName || inv.referenceId} checked out by ${req.user.fullName}`,
+      referenceId: inv.referenceId,
+      invitationId: inv._id,
+      visitorName: visitor?.fullName || '',
+      gateId: inv.gateId,
+      status: 'checked_out',
+    },
+  });
+  res.json({ success: true, message: 'Visitor checked out', data: { invitation: updated, log } });
+});
+
 const currentVisitors = asyncHandler(async (req, res) => {
   const q = { companyId: req.companyId, status: 'inside' };
   let gateFilter = req.query.gateId;
@@ -597,4 +667,4 @@ const createWalkIn = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { verifyOtp, verifyQr, checkIn, checkOut, manualCheckOut, currentVisitors, gateDashboard, expectedVisitors, gateHistory, createWalkIn };
+module.exports = { verifyOtp, verifyQr, checkIn, checkOut, manualCheckOut, staffCheckOut, currentVisitors, gateDashboard, expectedVisitors, gateHistory, createWalkIn };

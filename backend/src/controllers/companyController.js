@@ -102,10 +102,22 @@ const companyDashboard = asyncHandler(async (req, res) => {
         visitorInvitationId: { $in: await VisitorInvitation.find(base).distinct('_id') },
       };
 
-  const [todayTotal, expected, inside, checkedOut, pending, activeLocations, activeGates, recent, locations, gates] = await Promise.all([
+  const [todayTotal, expected, inside, insideLogs, checkedOut, pending, activeLocations, activeGates, recent, locations, gates] = await Promise.all([
     VisitorInvitation.countDocuments(match),
     VisitorInvitation.countDocuments({ ...match, approvalStatus: 'approved' }),
     VisitorLog.countDocuments(insideFilter),
+    VisitorLog.find(insideFilter)
+      .sort({ checkInTime: -1 })
+      .limit(20)
+      .populate('visitorId', 'fullName phone email organization vehicleNumber photograph')
+      .populate('entryGateId', 'gateName')
+      .populate('locationId', 'locationName')
+      .populate({
+        path: 'visitorInvitationId',
+        select: 'referenceId hostUserId purpose expectedArrival expectedDeparture visitDate accompanyingCount',
+        populate: { path: 'hostUserId', select: 'fullName department' },
+      })
+      .lean(),
     VisitorInvitation.countDocuments({ ...base, ...dateMatch, approvalStatus: 'checked_out' }),
     VisitorInvitation.countDocuments({ ...base, approvalStatus: 'pending_approval' }),
     Location.countDocuments({ companyId: req.companyId, activationStatus: 'active' }),
@@ -115,9 +127,19 @@ const companyDashboard = asyncHandler(async (req, res) => {
     Location.find({ companyId: req.companyId }).lean(),
     Gate.find({ companyId: req.companyId }).lean(),
   ]);
+  const insideVisitors = insideLogs.map((log) => {
+    const inv = log.visitorInvitationId;
+    const hostId = inv?.hostUserId?._id || inv?.hostUserId;
+    return {
+      ...log,
+      invitation: inv || null,
+      canExit: isAdminWide || (hostId ? String(hostId) === String(req.user._id) : false),
+    };
+  });
   res.json({
     success: true, data: {
       visitorsToday: todayTotal, expectedVisitors: expected, currentlyInside: inside,
+      insideVisitors,
       checkedOutToday: checkedOut, pendingApprovals: pending,
       activeLocations, activeGates, recentActivity: recent, locations, gates,
     },

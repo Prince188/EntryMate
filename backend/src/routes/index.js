@@ -119,6 +119,7 @@ router.get('/visitors', ...staff, visitor.listVisitors);
 router.get('/visitors/:id', ...staff, visitor.getVisitor);
 router.patch('/visitors/:id/cancel', ...staff, visitor.cancelInvitation);
 router.post('/visitors/:id/regenerate-pass', ...staff, visitor.regeneratePass);
+router.post('/visitors/:id/check-out', ...staff, gate.staffCheckOut);
 router.patch('/visitors/:id/blacklist', ...adminHr, visitor.setBlacklist);
 
 router.post('/registration-links', ...staff, visitor.createLink);
