@@ -2,6 +2,7 @@ const { Subscription } = require('../models/Subscription');
 const Company = require('../models/Company');
 const { Location, Gate } = require('../models/LocationGate');
 const User = require('../models/User');
+const { COMPANY_STAFF_ROLES } = require('../models/User');
 const { ApiError } = require('../utils/helpers');
 const { ensureCurrentPeriod, recordPeriod } = require('./subscriptionHistoryService');
 
@@ -68,7 +69,7 @@ async function assertCanAddUser(companyId, role) {
   const limit = isGuardRole ? eff.guardLimit : eff.userLimit;
   const query = { companyId, status: { $ne: 'suspended' } };
   if (isGuardRole) query.role = { $in: ['security_guard', 'security_supervisor'] };
-  else query.role = { $in: ['company_admin', 'hr_manager', 'employee'] };
+  else query.role = { $in: COMPANY_STAFF_ROLES };
   const count = await User.countDocuments(query);
   if (count >= limit) {
     throw new ApiError(403, `${isGuardRole ? 'Security staff' : 'Staff'} limit reached (${limit} on your plan).`, 'USER_LIMIT');
@@ -109,7 +110,7 @@ async function usageSummary(companyId) {
     Location.countDocuments({ companyId, activationStatus: 'active' }),
     Location.countDocuments({ companyId }),
     Gate.countDocuments({ companyId, status: 'active' }),
-    User.countDocuments({ companyId, role: { $in: ['company_admin', 'hr_manager', 'employee'] }, status: { $ne: 'suspended' } }),
+    User.countDocuments({ companyId, role: { $in: COMPANY_STAFF_ROLES }, status: { $ne: 'suspended' } }),
     User.countDocuments({ companyId, role: { $in: ['security_guard', 'security_supervisor'] }, status: { $ne: 'suspended' } }),
   ]);
   return {

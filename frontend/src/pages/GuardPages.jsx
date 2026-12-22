@@ -4,7 +4,7 @@ import { ScanLine, KeyRound, Search, UserCheck, Users, History, LogOut as LogOut
 import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Spinner, StatCard, Textarea, Toast, useToast } from '../components/ui';
-import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying, ID_PROOF_LABELS } from '../utils/format';
+import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying, ID_PROOF_LABELS, COMPANY_STAFF_ROLES } from '../utils/format';
 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
@@ -436,7 +436,7 @@ export function GuardWalkInPage() {
   const { toast, show } = useToast();
 
   useEffect(() => {
-    fetchAll('/users').then((us) => setEmployees(us.filter((u) => ['company_admin', 'hr_manager', 'employee'].includes(u.role) && u.status !== 'suspended'))).catch(() => {});
+    fetchAll('/users').then((us) => setEmployees(us.filter((u) => COMPANY_STAFF_ROLES.includes(u.role) && u.status !== 'suspended'))).catch(() => {});
     fetchAll('/locations').then(setLocations).catch(() => {});
   }, []);
   useEffect(() => { if (gateId) setForm((f) => ({ ...f, gateId })); }, [gateId]);

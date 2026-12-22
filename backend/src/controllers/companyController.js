@@ -1,6 +1,7 @@
 const { z } = require('zod');
 const Company = require('../models/Company');
 const User = require('../models/User');
+const { isHrOrManager, ROLES } = require('../models/User');
 const { Location, Gate, GATE_TYPES } = require('../models/LocationGate');
 const { VisitorInvitation, VisitorLog } = require('../models/Visitor');
 const { SubscriptionPlan, Invoice } = require('../models/Subscription');
@@ -80,7 +81,7 @@ const companyDashboard = asyncHandler(async (req, res) => {
   const isAdminWide = ['company_admin', 'super_admin'].includes(req.user.role);
   const base = { companyId: req.companyId };
   if (!isAdminWide) {
-    if (req.user.role === 'hr_manager') base.$or = [{ hostUserId: req.user._id }, { createdBy: req.user._id }];
+    if (isHrOrManager(req.user.role)) base.$or = [{ hostUserId: req.user._id }, { createdBy: req.user._id }];
     else base.hostUserId = req.user._id;
   }
   const dateMatch = req.query.date
@@ -280,7 +281,7 @@ const setGateStatus = asyncHandler(async (req, res) => {
 // ---------- Users / employees / security team ----------
 const userCreateSchema = z.object({
   fullName: z.string().min(2), email: z.string().email(), phone: z.string().optional().default(''),
-  password: z.string().min(8).optional(), role: z.enum(['company_admin', 'hr_manager', 'employee', 'security_supervisor', 'security_guard']),
+  password: z.string().min(8).optional(), role: z.enum(ROLES.filter((r) => r !== 'super_admin')),
   employeeId: z.string().optional().default(''), department: z.string().optional().default(''),
   designation: z.string().optional().default(''),
   assignedLocations: z.array(z.string()).optional().default([]),
@@ -370,7 +371,7 @@ const updateUser = asyncHandler(async (req, res) => {
   if (!user) throw new ApiError(404, 'User not found');
   const data = z.object({
     fullName: z.string().min(2).optional(), phone: z.string().optional(), employeeId: z.string().optional(),
-    department: z.string().optional(), designation: z.string().optional(), role: z.enum(['company_admin', 'hr_manager', 'employee', 'security_supervisor', 'security_guard']).optional(),
+    department: z.string().optional(), designation: z.string().optional(), role: z.enum(ROLES.filter((r) => r !== 'super_admin')).optional(),
     assignedLocations: z.array(z.string()).optional(), assignedGates: z.array(z.string()).optional(),
     canInviteVisitors: z.boolean().optional(), password: z.string().min(8).optional(),
   }).parse(req.body);

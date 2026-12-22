@@ -1,4 +1,5 @@
 const { VisitorInvitation, VisitorLog } = require('../models/Visitor');
+const { isHrOrManager } = require('../models/User');
 const { ApiError, asyncHandler, startOfDay, endOfDay } = require('../utils/helpers');
 
 function dateRange(req) {
@@ -18,7 +19,7 @@ function baseQuery(req) {
   if (adminWide && req.query.hostUserId) q.hostUserId = oid(req.query.hostUserId);
   if (req.query.status) q.approvalStatus = req.query.status;
   if (req.user.role === 'employee') q.hostUserId = oid(req.user._id.toString());
-  if (req.user.role === 'hr_manager') {
+  if (isHrOrManager(req.user.role)) {
     const uid = oid(req.user._id.toString());
     q.$or = [{ hostUserId: uid }, { createdBy: uid }];
   }

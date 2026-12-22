@@ -16,13 +16,14 @@ const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, standardHeade
 const publicLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false, message: { success: false, code: 'RATE_LIMITED', message: 'Too many requests. Try again later.' } });
 const otpLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false, message: { success: false, code: 'RATE_LIMITED', message: 'Too many verification attempts. Wait a minute and retry.' } });
 
+const { HR_MANAGER_ROLES, COMPANY_STAFF_ROLES } = require('../models/User');
 const adminOnly = [requireAuth, requireRole('super_admin')];
 const companyAuth = [requireAuth, requireCompany];
 const companyAdmin = [requireAuth, requireCompany, requireRole('company_admin', 'super_admin')];
-const adminHr = [requireAuth, requireCompany, requireRole('company_admin', 'hr_manager', 'super_admin')];
+const adminHr = [requireAuth, requireCompany, requireRole('company_admin', ...HR_MANAGER_ROLES, 'super_admin')];
 const guardOrSupervisor = [requireAuth, requireCompany, requireRole('security_guard', 'security_supervisor')];
-const staff = [requireAuth, requireCompany, requireRole('company_admin', 'hr_manager', 'employee', 'super_admin')];
-const staffPlusSupervisor = [requireAuth, requireCompany, requireRole('company_admin', 'hr_manager', 'employee', 'security_supervisor', 'security_guard', 'super_admin')];
+const staff = [requireAuth, requireCompany, requireRole(...COMPANY_STAFF_ROLES, 'super_admin')];
+const staffPlusSupervisor = [requireAuth, requireCompany, requireRole(...COMPANY_STAFF_ROLES, 'security_supervisor', 'security_guard', 'super_admin')];
 
 // health
 router.get('/health', (req, res) => res.json({ success: true, status: 'ok', service: 'entrymate-api', time: new Date().toISOString() }));
@@ -147,7 +148,7 @@ router.get('/gate/history', ...guardOrSupervisor, gate.gateHistory);
 router.post('/gate/walk-in', ...guardOrSupervisor, gate.createWalkIn);
 
 // ---------- Reports ----------
-const reportRoles = [requireAuth, requireCompany, requireRole('company_admin', 'hr_manager', 'employee', 'security_supervisor', 'super_admin')];
+const reportRoles = [requireAuth, requireCompany, requireRole(...COMPANY_STAFF_ROLES, 'security_supervisor', 'super_admin')];
 router.get('/reports/visitors', ...reportRoles, reports.visitorsReport);
 router.get('/reports/locations', ...reportRoles, reports.locationReport);
 router.get('/reports/gates', ...reportRoles, reports.gateReport);

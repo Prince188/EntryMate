@@ -219,6 +219,20 @@ async function main() {
   r = await call('GET', '/registration-links?limit=100', { token: ET });
   check('employee sees link HR created on their behalf', r.status === 200 && r.json.data.some((l) => l._id === hrForRohanId));
 
+  // 11c. Separate HR & Manager roles have identical access
+  const mkStaff = async (name, email, role, dept) => call('POST', '/users', { token: AT, body: { fullName: name, email, role, department: dept, password: 'Password@123' } });
+  const rHr = await mkStaff('Pure HR', 'purehr@abctech.in', 'hr', 'Human Resources');
+  const rMgr = await mkStaff('Dept Manager', 'mgr@abctech.in', 'manager', 'Engineering');
+  check('Admin can add separate hr and manager roles', rHr.status === 201 && rMgr.status === 201 && rHr.json.data.user.role === 'hr' && rMgr.json.data.user.role === 'manager');
+  const pureHrL = await login('purehr@abctech.in', 'Password@123');
+  const mgrL = await login('mgr@abctech.in', 'Password@123');
+  const hrLink = await call('POST', '/registration-links', { token: pureHrL.token, body: { linkName: 'Pure HR Link', locationId: surat._id, assignedApprover: rohan._id, hostUserId: rohan._id, expiresInDays: 2, maxSubmissions: 1 } });
+  const mgrLink = await call('POST', '/registration-links', { token: mgrL.token, body: { linkName: 'Manager Link', locationId: surat._id, assignedApprover: rohan._id, hostUserId: rohan._id, expiresInDays: 2, maxSubmissions: 1 } });
+  check('hr and manager can both delegate registration links', hrLink.status === 201 && mgrLink.status === 201);
+  const hrViewEmp = await call('GET', `/visitors/${empSelfInvId}`, { token: pureHrL.token });
+  const mgrViewEmp = await call('GET', `/visitors/${empSelfInvId}`, { token: mgrL.token });
+  check('hr and manager both blocked from other employee private visitors (403)', hrViewEmp.status === 403 && mgrViewEmp.status === 403);
+
   // 12. Public self-registration disabled; Super Admin creates companies + single active office
   r = await call('POST', '/auth/register-company', { body: { companyName: 'Limit Test Co', companyEmail: 'hr@limittest.in', adminName: 'Limit Admin', adminEmail: 'admin@limittest.in', password: 'Demo@123', planSlug: 'starter' } });
   check('public self-registration is disabled (403)', r.status === 403 && r.json.code === 'PUBLIC_REGISTRATION_DISABLED', JSON.stringify(r.json).slice(0, 180));

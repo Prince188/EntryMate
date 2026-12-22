@@ -1,6 +1,7 @@
 const { z } = require('zod');
 const Company = require('../models/Company');
 const User = require('../models/User');
+const { isHrOrManager } = require('../models/User');
 const { Location, Gate } = require('../models/LocationGate');
 const { Visitor, VisitorInvitation, RegistrationLink, GatePass, ID_PROOF_TYPES } = require('../models/Visitor');
 const { Notification } = require('../models/AuditNotification');
@@ -40,7 +41,7 @@ async function assertLocationGate(companyId, locationId, gateId) {
 }
 
 function canInvite(req) {
-  if (['company_admin', 'hr_manager'].includes(req.user.role)) return true;
+  if (req.user.role === 'company_admin' || isHrOrManager(req.user.role)) return true;
   if (req.user.role === 'employee') {
     return req.user.canInviteVisitors !== false;
   }
@@ -79,7 +80,7 @@ async function buildInvitation(req, data, { source = 'manual', createdBy = null,
   if (visitor.isBlacklisted) throw new ApiError(403, 'This visitor is blacklisted by your company and cannot be invited.', 'BLACKLISTED');
   const company = await Company.findById(req.companyId);
   let status = forceStatus || 'pending_approval';
-  if ((data.approveImmediately && ['company_admin', 'hr_manager'].includes(req.user.role)) || (req.user.role === 'employee' && forceStatus !== 'pending_approval')) {
+  if ((data.approveImmediately && (req.user.role === 'company_admin' || isHrOrManager(req.user.role))) || (req.user.role === 'employee' && forceStatus !== 'pending_approval')) {
     status = 'approved';
   }
 
@@ -164,7 +165,7 @@ function isCompanyWideViewer(user) {
 }
 
 function ownVisitorScope(user) {
-  if (user.role === 'hr_manager') {
+  if (isHrOrManager(user.role)) {
     return { $or: [{ hostUserId: user._id }, { createdBy: user._id }] };
   }
   return { hostUserId: user._id };
@@ -175,7 +176,7 @@ function canAccessInvitation(user, inv) {
   const uid = user._id.toString();
   const hostId = (inv.hostUserId?._id || inv.hostUserId)?.toString();
   const createdById = (inv.createdBy?._id || inv.createdBy)?.toString();
-  if (user.role === 'hr_manager') return hostId === uid || createdById === uid;
+  if (isHrOrManager(user.role)) return hostId === uid || createdById === uid;
   return hostId === uid;
 }
 

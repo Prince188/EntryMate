@@ -12,7 +12,7 @@ import { companyDestinations } from '../components/companyDestinations';
 import AnimatedNumber from '../components/AnimatedNumber';
 import LinkDetailsModal from '../components/LinkDetailsModal';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Textarea, Toast, inputCls, tdCls, thCls, useToast } from '../components/ui';
-import { IN_RUPEE, fmtDate, fmtDateTime, todayISO, statusLabel, formatIdProof, formatAccompanying } from '../utils/format';
+import { IN_RUPEE, fmtDate, fmtDateTime, todayISO, statusLabel, formatIdProof, formatAccompanying, COMPANY_STAFF_ROLES, isHrOrManager } from '../utils/format';
 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
@@ -43,7 +43,7 @@ export function CompanyDashboard() {
   const [error, setError] = useState('');
   const [date, setDate] = useState('');
   const isAdmin = user?.role === 'company_admin';
-  const isManager = user?.role === 'hr_manager';
+  const isManager = isHrOrManager(user?.role);
   const canManage = isAdmin || isManager;
 
   const load = useCallback(async () => {
@@ -376,7 +376,7 @@ export function CreateInvitationPage() {
         fetchAll('/gates').catch(() => []),
       ]);
       setLocations(locs);
-      setHosts(us.filter((u) => ['company_admin', 'hr_manager', 'employee'].includes(u.role) && u.status !== 'suspended'));
+      setHosts(us.filter((u) => COMPANY_STAFF_ROLES.includes(u.role) && u.status !== 'suspended'));
       setGates(gts);
       const active = locs.find((l) => l.activationStatus === 'active') || locs[0];
       const activeGate = gts.find((x) => x.status === 'active');
@@ -384,7 +384,7 @@ export function CreateInvitationPage() {
         ...f,
         ...(active ? { locationId: active._id } : {}),
         ...(activeGate ? { gateId: activeGate._id } : {}),
-        ...(user && ['company_admin', 'hr_manager', 'employee'].includes(user.role) ? { hostUserId: user._id, department: user.department || '' } : {}),
+        ...(user && COMPANY_STAFF_ROLES.includes(user.role) ? { hostUserId: user._id, department: user.department || '' } : {}),
       }));
     })();
   }, [user]);
@@ -411,7 +411,7 @@ export function CreateInvitationPage() {
     setError('');
     setForm((f) => ({
       visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', vehicleNumber: '',
-      hostUserId: isEmployee ? (user?._id || '') : (['company_admin', 'hr_manager'].includes(user?.role) ? (user?._id || '') : ''),
+      hostUserId: isEmployee ? (user?._id || '') : (user?.role === 'company_admin' || isHrOrManager(user?.role) ? (user?._id || '') : ''),
       locationId: f.locationId, gateId: f.gateId,
       department: user?.department || '', purpose: '', visitDate: todayISO(),
       expectedArrival: '', expectedDeparture: '', notes: '', approveImmediately: false,
@@ -491,10 +491,10 @@ export function CreateInvitationPage() {
                 <div className="sm:col-span-2"><Field label="Purpose of visit"><Textarea value={form.purpose} onChange={set('purpose')} placeholder="Project kickoff meeting…" /></Field></div>
               </div>
             </div>
-            {['company_admin', 'hr_manager'].includes(user?.role) && (
+            {(user?.role === 'company_admin' || isHrOrManager(user?.role)) && (
               <label className="flex items-center gap-3 rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-4 py-3 cursor-pointer">
                 <input type="checkbox" checked={form.approveImmediately} onChange={set('approveImmediately')} className="h-4 w-4 accent-[#243B5A]" />
-                <span className="text-[13px] text-[#243B5A]"><b>Approve immediately &amp; issue gate pass</b> <span className="text-[#52647A]">(skips the approval step — you’re HR/Admin)</span></span>
+                <span className="text-[13px] text-[#243B5A]"><b>Approve immediately &amp; issue gate pass</b> <span className="text-[#52647A]">(skips the approval step — you’re HR/Manager/Admin)</span></span>
               </label>
             )}
             <div className="flex flex-wrap gap-2 justify-end">
@@ -585,7 +585,7 @@ export function RegistrationLinksPage() {
   };
   const copyLink = async (url) => { try { await navigator.clipboard.writeText(url); show('Link copied'); } catch { show(url, 'error'); } };
 
-  const approvers = users.filter((u) => ['company_admin', 'hr_manager', 'employee'].includes(u.role));
+  const approvers = users.filter((u) => COMPANY_STAFF_ROLES.includes(u.role));
   const hasFilters = Object.values(filters).some(Boolean);
   const applyFilters = (e) => {
     e.preventDefault();

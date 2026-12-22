@@ -17,6 +17,8 @@ const ROLE_LABELS = {
   super_admin: 'Super Admin',
   company_admin: 'Company Admin',
   hr_manager: 'HR / Manager',
+  hr: 'HR',
+  manager: 'Manager',
   employee: 'Employee',
   security_supervisor: 'Security Supervisor',
   security_guard: 'Security Guard',

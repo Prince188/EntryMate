@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { COMPANY_STAFF_ROLES } from './utils/format';
 import { AppLayout, ProtectedRoute } from './components/Layout';
 import { LoginPage, RegisterCompanyPage, ForgotPasswordPage, ResetPasswordPage, VisitorRegistrationPage } from './pages/PublicPages';
 import HomePage from './pages/public/HomePage';
@@ -22,7 +23,7 @@ function HomeRedirect() {
   return <Navigate to="/app" replace />;
 }
 
-const companyRoles = ['company_admin', 'hr_manager', 'employee'];
+const companyRoles = COMPANY_STAFF_ROLES;
 const guardRoles = ['security_guard', 'security_supervisor'];
 const adminRoles = ['company_admin'];
 

@@ -47,6 +47,10 @@ export function formatIdProof(type, last4) {
   return last4 ? `${label} · •••• ${last4}` : label;
 }
 
+export const HR_MANAGER_ROLES = ['hr_manager', 'hr', 'manager'];
+export const COMPANY_STAFF_ROLES = ['company_admin', ...HR_MANAGER_ROLES, 'employee'];
+export const isHrOrManager = (role) => HR_MANAGER_ROLES.includes(role);
+
 export function formatAccompanying(count, names = [], emptyLabel = '0') {
   const n = Number(count) || 0;
   if (n <= 0) return emptyLabel;

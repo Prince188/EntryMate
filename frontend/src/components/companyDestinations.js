@@ -3,9 +3,11 @@ import {
   FileText, CreditCard, Settings, UserRound,
 } from 'lucide-react';
 
+import { isHrOrManager } from '../utils/format';
+
 export function companyDestinations(user, pending = 0) {
   const admin = user?.role === 'company_admin';
-  const invite = ['company_admin', 'hr_manager'].includes(user?.role) || user?.canInviteVisitors !== false;
+  const invite = admin || isHrOrManager(user?.role) || user?.canInviteVisitors !== false;
   return [
     {
       title: 'Visitor workspace',

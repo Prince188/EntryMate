@@ -7,7 +7,7 @@ import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { CompanyRenewalRequests } from '../components/RenewalRequests';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Textarea, Toast, tdCls, thCls, useToast } from '../components/ui';
-import { IN_RUPEE, fmtDate, fmtDateTime, statusLabel } from '../utils/format';
+import { IN_RUPEE, fmtDate, fmtDateTime, statusLabel, COMPANY_STAFF_ROLES } from '../utils/format';
 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
@@ -123,7 +123,7 @@ export function GatesPage() {
 
 // ---------------- People (employees + security) ----------------
 const ROLE_OPTIONS_EMP = [
-  ['company_admin', 'Company Admin'], ['hr_manager', 'HR / Manager'], ['employee', 'Employee'],
+  ['company_admin', 'Company Admin'], ['hr', 'HR'], ['manager', 'Manager'], ['employee', 'Employee'],
 ];
 const ROLE_OPTIONS_SEC = [
   ['security_supervisor', 'Security Supervisor'], ['security_guard', 'Security Guard'],
@@ -147,7 +147,7 @@ export function PeoplePage({ security = false }) {
       const us = await fetchAll('/users', { limit: 100 });
       const filtered = security
         ? us.filter((u) => ['security_guard', 'security_supervisor'].includes(u.role))
-        : us.filter((u) => ['company_admin', 'hr_manager', 'employee'].includes(u.role));
+        : us.filter((u) => COMPANY_STAFF_ROLES.includes(u.role));
       setItems(filtered);
     } catch (e) { show(apiErrorMessage(e, 'Could not load people.'), 'error'); setItems([]); }
   }, [security, show]);
@@ -181,8 +181,10 @@ export function PeoplePage({ security = false }) {
   };
 
   const visible = (items || []).filter((u) => !search || `${u.fullName} ${u.email} ${u.department}`.toLowerCase().includes(search.toLowerCase()));
-  const roleOptions = security ? ROLE_OPTIONS_SEC : ROLE_OPTIONS_EMP;
-  const roleLabel = (r) => ({ company_admin: 'Company Admin', hr_manager: 'HR / Manager', employee: 'Employee', security_supervisor: 'Supervisor', security_guard: 'Guard' }[r] || r);
+  const roleOptions = security
+    ? ROLE_OPTIONS_SEC
+    : (editing?.role === 'hr_manager' ? [...ROLE_OPTIONS_EMP, ['hr_manager', 'HR / Manager']] : ROLE_OPTIONS_EMP);
+  const roleLabel = (r) => ({ company_admin: 'Company Admin', hr_manager: 'HR / Manager', hr: 'HR', manager: 'Manager', employee: 'Employee', security_supervisor: 'Supervisor', security_guard: 'Guard' }[r] || r);
 
   return (
     <div>

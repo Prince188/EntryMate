@@ -1,7 +1,10 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
-const ROLES = ['super_admin', 'company_admin', 'hr_manager', 'employee', 'security_supervisor', 'security_guard'];
+const HR_MANAGER_ROLES = ['hr_manager', 'hr', 'manager'];
+const COMPANY_STAFF_ROLES = ['company_admin', ...HR_MANAGER_ROLES, 'employee'];
+const ROLES = ['super_admin', ...COMPANY_STAFF_ROLES, 'security_supervisor', 'security_guard'];
+const isHrOrManager = (role) => HR_MANAGER_ROLES.includes(role);
 
 const userSchema = new mongoose.Schema(
   {
@@ -43,3 +46,6 @@ userSchema.statics.hashPassword = function (plain) {
 
 module.exports = mongoose.model('User', userSchema);
 module.exports.ROLES = ROLES;
+module.exports.HR_MANAGER_ROLES = HR_MANAGER_ROLES;
+module.exports.COMPANY_STAFF_ROLES = COMPANY_STAFF_ROLES;
+module.exports.isHrOrManager = isHrOrManager;
