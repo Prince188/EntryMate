@@ -93,6 +93,7 @@ router.post('/companies/subscription/change-plan', ...companyAdmin, company.chan
 router.get('/companies/audit-logs', ...companyAdmin, company.companyAuditLogs);
 
 // ---------- Billing / Cashfree payments ----------
+router.get('/billing/quote', ...companyAdmin, billing.quoteCheckout);
 router.post('/billing/checkout-order', ...companyAdmin, billing.createCheckoutOrder);
 router.post('/billing/verify-order', ...companyAdmin, billing.verifyOrder);
 router.get('/billing/invoices/:id/pdf', requireAuth, requireRole('company_admin', 'super_admin'), billing.downloadInvoicePdf);

@@ -11,6 +11,7 @@ const { usageSummary, assertCanActivateLocation, assertCanActivateGate, assertCa
 const { sendEmail } = require('../services/notificationService');
 const { emitToRooms, emitCompanyAdmins } = require('../services/realtimeService');
 const { isCashfreeConfigured, cashfreeEnv } = require('../services/cashfreeService');
+const { quotePlanChange, nextInvoiceNumber } = require('../services/billingService');
 const { publicUser } = require('./authController');
 
 /**
@@ -496,13 +497,50 @@ const changePlan = asyncHandler(async (req, res) => {
   const plan = await SubscriptionPlan.findOne({ slug: planSlug, isActive: true });
   if (!plan) throw new ApiError(404, 'Plan not found');
   const months = billingCycle === 'annual' ? 12 : 1;
-  const amount = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
   if (isCashfreeConfigured()) {
     throw new ApiError(400, 'Complete Cashfree checkout for this plan. Activation happens only after payment verification.', 'PAYMENT_REQUIRED');
   }
-  const sub = await applyPlan(req.companyId, plan, { billingCycle, months, paymentStatus: 'paid', subscriptionStatus: 'active', amount });
-  await Invoice.create({ companyId: req.companyId, subscriptionId: sub._id, amount, status: 'paid', paidAt: new Date() });
-  await audit(req, 'subscription.plan_changed', 'Subscription', sub._id, { planSlug, billingCycle });
+  const quote = await quotePlanChange({ companyId: req.companyId, plan, billingCycle, action: 'change_plan' });
+  const company = await Company.findById(req.companyId).lean();
+  const sub = await applyPlan(req.companyId, plan, {
+    billingCycle, months, paymentStatus: 'paid', subscriptionStatus: 'active', amount: quote.totalAmount,
+  });
+  await Invoice.create({
+    companyId: req.companyId,
+    subscriptionId: sub._id,
+    amount: quote.totalAmount,
+    status: 'paid',
+    invoiceNumber: await nextInvoiceNumber(),
+    planId: plan._id,
+    planName: plan.planName,
+    billingCycle,
+    action: 'change_plan',
+    currency: 'INR',
+    planPrice: quote.planPrice,
+    creditApplied: quote.creditApplied,
+    creditNote: quote.creditNote,
+    subtotal: quote.subtotal,
+    gstRate: quote.gstRate,
+    gstAmount: quote.gstAmount,
+    totalAmount: quote.totalAmount,
+    paidAt: new Date(),
+    companySnapshot: company ? {
+      companyName: company.companyName,
+      email: company.email,
+      address: company.address || '',
+      city: company.city || '',
+      state: company.state || '',
+      postalCode: company.postalCode || '',
+      gstin: company.gstin || '',
+    } : undefined,
+  });
+  await audit(req, 'subscription.plan_changed', 'Subscription', sub._id, {
+    planSlug,
+    billingCycle,
+    planPrice: quote.planPrice,
+    creditApplied: quote.creditApplied,
+    totalAmount: quote.totalAmount,
+  });
   emitCompanyAdmins(req.companyId, 'company:subscription_updated', { planSlug, subscriptionId: sub._id });
   res.json({ success: true, message: `Plan changed to ${plan.planName}`, data: sub });
 });

@@ -25,10 +25,12 @@ function streamInvoicePdf(invoice, res) {
   const sellerGstin = process.env.BILLING_GSTIN || '';
   const sellerAddress = process.env.BILLING_ADDRESS || 'Surat, Gujarat, India';
 
+  const creditApplied = Number(invoice.creditApplied || 0);
   const subtotal = Number(invoice.subtotal || invoice.totalAmount || invoice.amount || 0);
   const gstRate = Number(invoice.gstRate || 0);
   const gstAmount = Number(invoice.gstAmount || 0);
   const totalAmount = Number(invoice.totalAmount || invoice.amount || subtotal + gstAmount);
+  const planPrice = Number(invoice.planPrice || (subtotal + creditApplied) || totalAmount);
   const billingCycle = invoice.billingCycle || 'monthly';
   const cycleLabel = billingCycle === 'annual' ? 'Annual' : billingCycle === 'monthly' ? 'Monthly' : 'Manual';
   const planName = invoice.planName || 'Subscription plan';
@@ -139,21 +141,33 @@ function streamInvoicePdf(invoice, res) {
   y += 16;
 
   // ---------- Totals ----------
-  const totalsWidth = contentWidth * 0.42;
+  const totalsWidth = contentWidth * 0.44;
   const totalsX = right - totalsWidth;
-  const totalsRows = [
-    ['Subtotal', inr(subtotal)],
-    [`GST (${gstRate}%)`, inr(gstAmount)],
-    ['Total Paid', inr(totalAmount)],
-  ];
-  totalsRows.forEach(([label, value], idx) => {
+  const totalsRows = creditApplied > 0
+    ? [
+        { label: 'Plan Price', value: inr(planPrice) },
+        { label: 'Less: Unused Plan Credit', value: `- ${inr(creditApplied)}`, note: invoice.creditNote || '' },
+        { label: 'Net Subtotal', value: inr(subtotal) },
+        { label: `GST (${gstRate}%)`, value: inr(gstAmount) },
+        { label: 'Total Paid', value: inr(totalAmount) },
+      ]
+    : [
+        { label: 'Subtotal', value: inr(subtotal) },
+        { label: `GST (${gstRate}%)`, value: inr(gstAmount) },
+        { label: 'Total Paid', value: inr(totalAmount) },
+      ];
+  totalsRows.forEach((row, idx) => {
     const isLast = idx === totalsRows.length - 1;
     if (isLast) {
       doc.rect(totalsX, y - 4, totalsWidth, 24).fill('#F1F5F9');
     }
-    doc.fillColor(isLast ? accent : muted).font(isLast ? 'Helvetica-Bold' : 'Helvetica').fontSize(isLast ? 10 : 9);
-    doc.text(label, totalsX + 8, y, { width: totalsWidth * 0.5 });
-    doc.fillColor(ink).font(isLast ? 'Helvetica-Bold' : 'Helvetica').text(value, totalsX + totalsWidth * 0.45, y, { width: totalsWidth * 0.55 - 8, align: 'right' });
+    if (row.note) {
+      doc.fillColor(muted).font('Helvetica').fontSize(7.5)
+        .text(row.note, left, y + 1, { width: Math.max(0, totalsX - left - 12) });
+    }
+    doc.fillColor(isLast ? accent : muted).font(isLast ? 'Helvetica-Bold' : 'Helvetica').fontSize(isLast ? 10 : 8.75);
+    doc.text(row.label, totalsX + 8, y, { width: totalsWidth * 0.6 });
+    doc.fillColor(ink).font(isLast ? 'Helvetica-Bold' : 'Helvetica').text(row.value, totalsX + totalsWidth * 0.58, y, { width: totalsWidth * 0.42 - 8, align: 'right' });
     y += isLast ? 28 : 17;
   });
 
@@ -161,7 +175,10 @@ function streamInvoicePdf(invoice, res) {
   const footerY = Math.max(y + 18, doc.page.height - 100);
   doc.moveTo(left, footerY).lineTo(right, footerY).lineWidth(0.8).strokeColor(line).stroke();
   doc.fillColor(muted).font('Helvetica').fontSize(8);
-  doc.text(`Payment received via Cashfree (${invoice.paymentGateway || 'cashfree'}). Order ${invoice.orderId || '—'}${invoice.cfPaymentId ? ` · Payment ${invoice.cfPaymentId}` : ''}.`, left, footerY + 8, { width: contentWidth });
+  const paymentLine = invoice.paymentGateway === 'credit'
+    ? `Payment adjusted using unused plan credit.${invoice.creditNote ? ` ${invoice.creditNote}.` : ''} Invoice ${invoiceNo}.`
+    : `Payment received via Cashfree (${invoice.paymentGateway || 'cashfree'}). Order ${invoice.orderId || '—'}${invoice.cfPaymentId ? ` · Payment ${invoice.cfPaymentId}` : ''}.`;
+  doc.text(paymentLine, left, footerY + 8, { width: contentWidth });
   doc.text('This is a computer-generated GST tax invoice and does not require a physical signature.', left, footerY + 22, { width: contentWidth });
   doc.fillColor(accent).font('Helvetica-Bold').fontSize(8).text('Thank you for choosing EntryMate.', left, footerY + 38, { width: contentWidth, align: 'right' });
 

@@ -37,7 +37,7 @@ async function main() {
   const app = require('../src/app');
   const { initRealtime, closeRealtime } = require('../src/services/realtimeService');
   const cashfreeService = require('../src/services/cashfreeService');
-  const { Invoice, SubscriptionPeriod } = require('../src/models/Subscription');
+  const { Invoice, SubscriptionPeriod, Subscription } = require('../src/models/Subscription');
   const crypto = require('crypto');
 
   // Stub Cashfree REST calls (no live network in E2E); keep HMAC verification real.
@@ -427,7 +427,7 @@ async function main() {
   check('cashfree webhook rejects invalid x-webhook-signature (400 INVALID_WEBHOOK_SIGNATURE)', badHook.status === 400 && badHook.json.code === 'INVALID_WEBHOOK_SIGNATURE', JSON.stringify(badHook.json).slice(0, 200));
 
   // Webhook: valid signed success finalizes a fresh order, idempotent on replay
-  r = await call('POST', '/billing/checkout-order', { token: OAT, body: { planSlug: 'growth', billingCycle: 'annual', action: 'change_plan' } });
+  r = await call('POST', '/billing/checkout-order', { token: OAT, body: { planSlug: 'growth', billingCycle: 'annual', action: 'renew' } });
   check('annual checkout-order GST totals (19990 + 18% = 23588)', r.status === 200 && r.json.data.totalAmount === 23588, JSON.stringify(r.json).slice(0, 220));
   const cfOrder2 = r.json.data;
   const pgCountBefore2 = await SubscriptionPeriod.countDocuments({ companyId: companyA._id });
@@ -447,8 +447,8 @@ async function main() {
   const subAfterReplay = await require('../src/models/Subscription').Subscription.findOne({ companyId: companyA._id }).lean();
   check('replayed PAYMENT_SUCCESS_WEBHOOK is idempotent (no duplicate SubscriptionPeriod, same endDate, invoice unchanged)', replay.status === 200 && replay.json.success === true && pgCountAfterReplay === pgCountAfter2 && inv2AfterReplay.invoiceNumber === inv2AfterHook.invoiceNumber && new Date(subAfterReplay.endDate).getTime() === new Date(subAfterHook.endDate).getTime(), JSON.stringify({ replay: replay.json, pgBefore: pgCountAfter2, pgAfter: pgCountAfterReplay }).slice(0, 260));
 
-  // Webhook: failed payment marks pending invoice failed
-  r = await call('POST', '/billing/checkout-order', { token: OAT, body: { planSlug: 'starter', billingCycle: 'monthly' } });
+  // Webhook: failed payment marks pending invoice failed (renew has zero credit)
+  r = await call('POST', '/billing/checkout-order', { token: OAT, body: { planSlug: 'starter', billingCycle: 'monthly', action: 'renew' } });
   const cfOrder3 = r.json.data;
   const failHook = await sendWebhook({ type: 'PAYMENT_FAILED_WEBHOOK', data: { order: { order_id: cfOrder3.orderId }, payment: { cf_payment_id: 'CF_PAY_FAIL_1', payment_status: 'FAILED', payment_message: 'Insufficient funds' } } });
   const inv3 = await Invoice.findById(cfOrder3.invoiceId).lean();
@@ -469,6 +469,77 @@ async function main() {
   check('another company admin cannot download invoice PDF (404/403)', [403, 404].includes(otherPdf.status), JSON.stringify({ status: otherPdf.status }).slice(0, 120));
   const unpaidRes = await fetch(`${base}/billing/invoices/${cfOrder3.invoiceId}/pdf`, { headers: { Authorization: `Bearer ${OAT}` } });
   check('PDF download requires paid invoice (400)', unpaidRes.status === 400, JSON.stringify({ status: unpaidRes.status }).slice(0, 120));
+
+  // 15c. Prorated remaining-balance credit on plan switch
+  const starterPlan = plans.find((p) => p.slug === 'starter');
+  const growthPlan = plans.find((p) => p.slug === 'growth');
+  const businessPlan = plans.find((p) => p.slug === 'business');
+  const nowB = new Date();
+  const backStart = new Date(Date.UTC(nowB.getUTCFullYear(), nowB.getUTCMonth() - 2, Math.min(nowB.getUTCDate(), 28), 0, 0, 0));
+  const backEnd = new Date(Date.UTC(backStart.getUTCFullYear(), backStart.getUTCMonth() + 12, backStart.getUTCDate(), 23, 59, 59));
+  await Subscription.findOneAndUpdate({ companyId: companyB._id }, {
+    planId: starterPlan._id, startDate: backStart, endDate: backEnd, billingCycle: 'annual',
+    paymentStatus: 'paid', subscriptionStatus: 'active', amount: 9990,
+    locationLimitSnapshot: starterPlan.locationLimit, gateLimitSnapshot: starterPlan.gateLimit,
+    userLimitSnapshot: starterPlan.staffLimit, guardLimitSnapshot: starterPlan.guardLimit,
+    cashfreeSubscriptionId: '',
+  }, { new: true });
+
+  r = await call('GET', '/billing/quote?planSlug=growth&billingCycle=annual&action=change_plan', { token: OBT });
+  check('prorated quote: Starter annual used 2 months upgrading to Growth annual', r.status === 200 && r.json.data.planPrice === 19990 && r.json.data.creditApplied === 7992 && r.json.data.subtotal === 11998 && r.json.data.gstRate === 18 && r.json.data.gstAmount === 2160 && r.json.data.totalAmount === 14158 && /Starter/.test(r.json.data.creditNote || ''), JSON.stringify(r.json).slice(0, 340));
+
+  r = await call('GET', '/billing/quote?planSlug=growth&billingCycle=annual&action=renew', { token: OBT });
+  check('renewal quote gives zero credit', r.status === 200 && r.json.data.creditApplied === 0 && r.json.data.subtotal === 19990 && r.json.data.totalAmount === 23588, JSON.stringify(r.json).slice(0, 260));
+
+  r = await call('POST', '/billing/checkout-order', { token: OBT, body: { planSlug: 'growth', billingCycle: 'annual', action: 'change_plan' } });
+  const proratedOrder = r.json.data;
+  const proratedInv = await Invoice.findOne({ orderId: proratedOrder.orderId }).lean();
+  check('checkout-order charges net prorated amount + saves credit fields on Invoice', r.status === 200 && proratedOrder.totalAmount === 14158 && proratedOrder.quote?.creditApplied === 7992 && cfCalls.createOrder[cfCalls.createOrder.length - 1].orderAmount === 14158 && proratedInv?.planPrice === 19990 && proratedInv?.creditApplied === 7992 && proratedInv?.subtotal === 11998 && proratedInv?.gstAmount === 2160 && proratedInv?.totalAmount === 14158 && /Starter/.test(proratedInv?.creditNote || ''), JSON.stringify({ resp: proratedOrder, inv: proratedInv }).slice(0, 440));
+
+  paidOrders.set(proratedOrder.orderId, { orderStatus: 'PAID', orderAmount: 14158, cfPaymentId: 'CF_PAY_PRORATE_1', paymentStatus: 'SUCCESS', paymentMessage: 'Payment successful' });
+  r = await call('POST', '/billing/verify-order', { token: OBT, body: { orderId: proratedOrder.orderId } });
+  const proratedPaid = r.json.data?.invoice;
+  check('verify-order marks prorated invoice paid with invoiceNumber', r.status === 200 && proratedPaid?.status === 'paid' && /^INV-\d{4}-\d{6}$/.test(proratedPaid?.invoiceNumber || '') && proratedPaid?.creditApplied === 7992, JSON.stringify(r.json).slice(0, 340));
+  const proratedPdfRes = await fetch(`${base}/billing/invoices/${proratedPaid._id}/pdf`, { headers: { Authorization: `Bearer ${OBT}` } });
+  const proratedPdfBuf = Buffer.from(await proratedPdfRes.arrayBuffer());
+  check('prorated invoice PDF downloads with credit breakdown', proratedPdfRes.status === 200 && (proratedPdfRes.headers.get('content-type') || '').includes('application/pdf') && proratedPdfBuf.slice(0, 5).toString() === '%PDF-' && proratedPdfBuf.length > 1000, JSON.stringify({ status: proratedPdfRes.status, len: proratedPdfBuf.length }).slice(0, 160));
+
+  // Trial + expired subscriptions must not earn credit
+  const trialEnd = new Date(nowB.getTime() + 20 * 24 * 3600 * 1000);
+  await Subscription.findOneAndUpdate({ companyId: companyB._id }, {
+    planId: growthPlan._id, startDate: nowB, endDate: trialEnd, billingCycle: 'monthly',
+    paymentStatus: 'trial', subscriptionStatus: 'trial', amount: 0,
+  }, { new: true });
+  r = await call('GET', '/billing/quote?planSlug=business&billingCycle=annual&action=change_plan', { token: OBT });
+  check('active trial subscription gets zero proration credit', r.status === 200 && r.json.data.creditApplied === 0 && r.json.data.subtotal === 39990, JSON.stringify(r.json).slice(0, 240));
+
+  await Subscription.findOneAndUpdate({ companyId: companyB._id }, {
+    planId: growthPlan._id,
+    startDate: new Date(nowB.getTime() - 40 * 24 * 3600 * 1000),
+    endDate: new Date(nowB.getTime() - 10 * 24 * 3600 * 1000),
+    billingCycle: 'monthly', paymentStatus: 'paid', subscriptionStatus: 'active', amount: 1999,
+  }, { new: true });
+  r = await call('GET', '/billing/quote?planSlug=business&billingCycle=annual&action=change_plan', { token: OBT });
+  check('expired paid subscription gets zero proration credit', r.status === 200 && r.json.data.creditApplied === 0, JSON.stringify(r.json).slice(0, 220));
+
+  // Zero-payable switch: Business annual unused credit fully covers Starter monthly
+  const bizStart = new Date(Date.UTC(nowB.getUTCFullYear(), nowB.getUTCMonth() - 1, Math.min(nowB.getUTCDate(), 28), 0, 0, 0));
+  const bizEnd = new Date(Date.UTC(bizStart.getUTCFullYear(), bizStart.getUTCMonth() + 12, bizStart.getUTCDate(), 23, 59, 59));
+  await Subscription.findOneAndUpdate({ companyId: companyB._id }, {
+    planId: businessPlan._id, startDate: bizStart, endDate: bizEnd, billingCycle: 'annual',
+    paymentStatus: 'paid', subscriptionStatus: 'active', amount: 39990,
+    locationLimitSnapshot: businessPlan.locationLimit, gateLimitSnapshot: businessPlan.gateLimit,
+    userLimitSnapshot: businessPlan.staffLimit, guardLimitSnapshot: businessPlan.guardLimit,
+  }, { new: true });
+  r = await call('GET', '/billing/quote?planSlug=starter&billingCycle=monthly&action=change_plan', { token: OBT });
+  check('quote fully covered by credit yields zero payable', r.status === 200 && r.json.data.planPrice === 999 && r.json.data.creditApplied === 999 && r.json.data.subtotal === 0 && r.json.data.gstAmount === 0 && r.json.data.totalAmount === 0, JSON.stringify(r.json).slice(0, 280));
+
+  const cfCreateBeforeZero = cfCalls.createOrder.length;
+  r = await call('POST', '/billing/checkout-order', { token: OBT, body: { planSlug: 'starter', billingCycle: 'monthly', action: 'change_plan' } });
+  const zeroRes = r.json.data;
+  const zeroInv = zeroRes?.invoice;
+  const subZero = await Subscription.findOne({ companyId: companyB._id }).lean();
+  check('zero-payable switch activates immediately without Cashfree and creates 0-total paid invoice', r.status === 200 && zeroRes?.zeroPayable === true && cfCalls.createOrder.length === cfCreateBeforeZero && zeroInv?.status === 'paid' && zeroInv?.paymentGateway === 'credit' && zeroInv?.totalAmount === 0 && zeroInv?.amount === 0 && zeroInv?.planPrice === 999 && zeroInv?.creditApplied === 999 && /^INV-\d{4}-\d{6}$/.test(zeroInv?.invoiceNumber || '') && String(subZero.planId) === String(starterPlan._id) && subZero.billingCycle === 'monthly' && subZero.paymentStatus === 'paid' && subZero.subscriptionStatus === 'active', JSON.stringify({ zeroRes, sub: { planId: subZero?.planId, billingCycle: subZero?.billingCycle } }).slice(0, 520));
 
   // 16. cancelled invitation pass invalidated
   r = await call('POST', '/visitors/invitations', { token: HT, body: { visitorName: 'Cancel Me', visitorPhone: '+91 90000 44444', visitorEmail: 'cancel@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, purpose: 'will cancel', visitDate: todayStr, approveImmediately: true } });

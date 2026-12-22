@@ -435,6 +435,8 @@ export function SubscriptionPage() {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [confirmPlan, setConfirmPlan] = useState(null);
+  const [quote, setQuote] = useState(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
   const { toast, show } = useToast();
   const load = useCallback(async () => {
     try { const { data: d } = await client.get('/companies/subscription'); setData(d.data); }
@@ -467,17 +469,46 @@ export function SubscriptionPage() {
     verifyOrder(cfOrderId);
   }, [verifyOrder]);
 
+  // Fetch a live prorated quote whenever the plan confirmation modal opens.
+  useEffect(() => {
+    if (!confirmPlan) { setQuote(null); setQuoteLoading(false); return undefined; }
+    let cancelled = false;
+    setQuote(null);
+    setQuoteLoading(true);
+    client.get('/billing/quote', {
+      params: {
+        planSlug: confirmPlan.plan.slug,
+        billingCycle: confirmPlan.cycle,
+        action: confirmPlan.action || 'change_plan',
+      },
+    })
+      .then(({ data: res }) => { if (!cancelled) setQuote(res.data); })
+      .catch((e) => { if (!cancelled) { setQuote(null); show(apiErrorMessage(e, 'Could not calculate payable amount'), 'error'); } })
+      .finally(() => { if (!cancelled) setQuoteLoading(false); });
+    return () => { cancelled = true; };
+  }, [confirmPlan, show]);
+
   const change = async (plan, cycle, action = 'change_plan') => {
     setBusy(true);
     try {
       if (data?.cashfreeEnabled) {
         const { data: orderRes } = await client.post('/billing/checkout-order', { planSlug: plan.slug, billingCycle: cycle, action });
         const order = orderRes.data;
+        if (order?.zeroPayable) {
+          setConfirmPlan(null);
+          show(`Switched to ${plan.planName}. Covered by remaining plan credit.`);
+          await load();
+          return;
+        }
         const cashfree = await loadCashfree(order.cashfreeMode || data.cashfreeMode);
         const outcome = await cashfree.checkout({ paymentSessionId: order.paymentSessionId, redirectTarget: '_modal' });
         setConfirmPlan(null);
         if (outcome?.error) {
           show(outcome.error?.message || 'Payment was not completed.', 'error');
+          return;
+        }
+        if (!outcome?.paymentDetails && !outcome?.redirect) {
+          show('Checkout closed before payment was completed. No payment was taken.');
           return;
         }
         await verifyOrder(order.orderId, action === 'renew'
@@ -596,12 +627,68 @@ export function SubscriptionPage() {
           );
         })}
       </div>
-      <ConfirmModal
-        open={!!confirmPlan} onClose={() => setConfirmPlan(null)} loading={busy} onConfirm={() => confirmPlan && change(confirmPlan.plan, confirmPlan.cycle, confirmPlan.action || 'change_plan')}
+      <Modal
+        open={!!confirmPlan}
+        onClose={() => { if (!busy) setConfirmPlan(null); }}
         title={confirmPlan?.action === 'renew' ? `Renew ${confirmPlan?.plan.planName} (${confirmPlan?.cycle})?` : `Switch to ${confirmPlan?.plan.planName}?`}
-        message={`Billing: ${confirmPlan?.cycle} · ${confirmPlan?.cycle === 'annual' ? IN_RUPEE(confirmPlan?.plan.annualPrice) : IN_RUPEE(confirmPlan?.plan.monthlyPrice)} + GST. New limits: ${confirmPlan?.plan?.gateLimit} gate(s), ${confirmPlan?.plan?.staffLimit} staff. ${data.cashfreeEnabled ? 'You will be taken to Cashfree secure checkout; your plan activates after payment verification.' : 'In development without Cashfree keys, the plan updates immediately.'}`}
-        confirmLabel={confirmPlan?.action === 'renew' ? 'Renew plan' : 'Switch plan'}
-      />
+      >
+        {quoteLoading || !quote ? (
+          <Spinner label="Calculating payable amount…" />
+        ) : (
+          <div className="space-y-2.5 text-[13px]">
+            <div className="flex items-center justify-between text-[#52647A]">
+              <span>Plan price</span>
+              <span className="font-mono text-[#243B5A]">{IN_RUPEE(quote.planPrice)}</span>
+            </div>
+            {quote.creditApplied > 0 && (
+              <>
+                <div className="flex items-center justify-between text-emerald-700">
+                  <span>Unused plan credit</span>
+                  <span className="font-mono">- {IN_RUPEE(quote.creditApplied)}</span>
+                </div>
+                {quote.creditNote && <p className="text-xs text-[#52647A]">{quote.creditNote}</p>}
+              </>
+            )}
+            <div className="flex items-center justify-between border-t border-[#DCE5EE] pt-2.5 text-[#52647A]">
+              <span>Net subtotal</span>
+              <span className="font-mono text-[#243B5A]">{IN_RUPEE(quote.subtotal)}</span>
+            </div>
+            <div className="flex items-center justify-between text-[#52647A]">
+              <span>GST ({quote.gstRate}%)</span>
+              <span className="font-mono text-[#243B5A]">{IN_RUPEE(quote.gstAmount)}</span>
+            </div>
+            <div className="flex items-center justify-between border-t border-[#DCE5EE] pt-2.5 text-base font-semibold text-[#243B5A]">
+              <span>Total payable</span>
+              <span className="font-mono">{IN_RUPEE(quote.totalAmount)}</span>
+            </div>
+            {quote.totalAmount <= 0 && (
+              <p className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
+                Covered fully by your remaining plan credit — no payment needed.
+              </p>
+            )}
+            <p className="text-xs text-[#52647A]">
+              New limits: {confirmPlan?.plan?.gateLimit} gate(s), {confirmPlan?.plan?.staffLimit} staff.{' '}
+              {data.cashfreeEnabled && quote.totalAmount > 0
+                ? 'You will be taken to Cashfree secure checkout; your plan activates after payment verification.'
+                : quote.totalAmount <= 0
+                  ? 'Your plan will switch immediately.'
+                  : 'In development without Cashfree keys, the plan updates immediately.'}
+            </p>
+          </div>
+        )}
+        <div className="mt-6 flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setConfirmPlan(null)} disabled={busy}>Cancel</Button>
+          <Button
+            loading={busy}
+            disabled={quoteLoading || !quote}
+            onClick={() => confirmPlan && change(confirmPlan.plan, confirmPlan.cycle, confirmPlan.action || 'change_plan')}
+          >
+            {quote && quote.totalAmount <= 0
+              ? (confirmPlan?.action === 'renew' ? 'Renew plan' : 'Apply credit & switch')
+              : (confirmPlan?.action === 'renew' ? 'Renew plan' : 'Pay & switch')}
+          </Button>
+        </div>
+      </Modal>
       <Toast toast={toast} />
     </div>
   );

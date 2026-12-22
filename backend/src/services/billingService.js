@@ -22,8 +22,81 @@ function calculateInvoiceAmounts(baseAmount) {
 async function nextInvoiceNumber() {
   const year = new Date().getFullYear();
   const prefix = `INV-${year}-`;
-  const count = await Invoice.countDocuments({ invoiceNumber: { $regex: `^${prefix}` } });
-  return `${prefix}${String(count + 1).padStart(6, '0')}`;
+  const last = await Invoice.findOne({ invoiceNumber: { $regex: `^${prefix}` } })
+    .sort({ invoiceNumber: -1 })
+    .select('invoiceNumber')
+    .lean();
+  const lastSeq = last?.invoiceNumber ? parseInt(String(last.invoiceNumber).slice(prefix.length), 10) : 0;
+  const next = (Number.isFinite(lastSeq) ? lastSeq : 0) + 1;
+  return `${prefix}${String(next).padStart(6, '0')}`;
+}
+
+/**
+ * Credit for the unused portion of the company's current active paid plan.
+ * Trials, unpaid subscriptions, expired subscriptions and custom plans get 0.
+ */
+function calculateProrationCredit(subscription, oldPlan, now = new Date()) {
+  const none = { creditAmount: 0, usedMonths: 0, oldBasePrice: 0, creditNote: '' };
+  if (!subscription) return none;
+  if (subscription.subscriptionStatus !== 'active') return none;
+  if (subscription.paymentStatus !== 'paid') return none;
+  if (!(new Date(subscription.endDate) > now)) return none;
+  if (!oldPlan || oldPlan.isCustom) return none;
+
+  if (subscription.billingCycle === 'annual') {
+    const start = new Date(subscription.startDate);
+    let usedMonths = (now.getUTCFullYear() - start.getUTCFullYear()) * 12 + (now.getUTCMonth() - start.getUTCMonth());
+    if (now.getUTCDate() < start.getUTCDate()) usedMonths -= 1;
+    usedMonths = Math.max(0, usedMonths);
+    const oldBasePrice = Number(oldPlan.annualPrice || subscription.amount || 0);
+    const monthlyRate = Number(oldPlan.monthlyPrice || Math.round(oldBasePrice / 12));
+    const creditAmount = Math.max(0, Math.min(oldBasePrice, oldBasePrice - monthlyRate * usedMonths));
+    const creditNote = creditAmount > 0
+      ? `Credit from ${oldPlan.planName} (annual, ${usedMonths} mo used)`
+      : '';
+    return { creditAmount, usedMonths, oldBasePrice, creditNote };
+  }
+
+  if (subscription.billingCycle === 'monthly') {
+    const oldBasePrice = Number(oldPlan.monthlyPrice || subscription.amount || 0);
+    const totalMs = Math.max(1, new Date(subscription.endDate) - new Date(subscription.startDate));
+    const remainingMs = Math.max(0, new Date(subscription.endDate) - now);
+    const creditAmount = Math.max(0, Math.min(oldBasePrice, Math.round(oldBasePrice * (remainingMs / totalMs))));
+    const creditNote = creditAmount > 0
+      ? `Prorated credit from ${oldPlan.planName} (monthly)`
+      : '';
+    return { creditAmount, usedMonths: 0, oldBasePrice, creditNote };
+  }
+
+  return none;
+}
+
+/**
+ * Server-side quote for a plan switch/renewal including any prorated unused
+ * credit from the current active paid plan. GST is computed on the net subtotal.
+ */
+async function quotePlanChange({ companyId, plan, billingCycle, action = 'change_plan', now = new Date() }) {
+  const planPrice = Number(billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice) || 0;
+  let creditAmount = 0;
+  let creditNote = '';
+  if (action === 'change_plan') {
+    const subscription = await Subscription.findOne({ companyId }).populate('planId');
+    const proration = calculateProrationCredit(subscription, subscription?.planId, now);
+    creditAmount = proration.creditAmount;
+    creditNote = proration.creditNote;
+  }
+  const creditApplied = Math.max(0, Math.min(planPrice, creditAmount));
+  const netSubtotal = Math.max(0, planPrice - creditApplied);
+  const { subtotal, gstRate, gstAmount, totalAmount } = calculateInvoiceAmounts(netSubtotal);
+  return {
+    planPrice,
+    creditApplied,
+    creditNote: creditApplied > 0 ? creditNote : '',
+    subtotal,
+    gstRate,
+    gstAmount,
+    totalAmount,
+  };
 }
 
 /**
@@ -110,4 +183,10 @@ async function finalizePaidOrder({ orderId, cfPaymentId = '', source = 'verify' 
   return { alreadyProcessed: false, invoice, subscription: sub };
 }
 
-module.exports = { calculateInvoiceAmounts, nextInvoiceNumber, finalizePaidOrder };
+module.exports = {
+  calculateInvoiceAmounts,
+  nextInvoiceNumber,
+  calculateProrationCredit,
+  quotePlanChange,
+  finalizePaidOrder,
+};

@@ -4,7 +4,9 @@ const Company = require('../models/Company');
 const { SubscriptionPlan, Subscription, Invoice } = require('../models/Subscription');
 const { ApiError, asyncHandler, audit } = require('../utils/helpers');
 const cashfreeService = require('../services/cashfreeService');
-const { calculateInvoiceAmounts, finalizePaidOrder } = require('../services/billingService');
+const { quotePlanChange, nextInvoiceNumber, finalizePaidOrder } = require('../services/billingService');
+const { applyPlan } = require('../services/subscriptionService');
+const { emitCompanyAdmins, emitSuperAdmin } = require('../services/realtimeService');
 const { streamInvoicePdf } = require('../services/invoicePdfService');
 
 function primaryFrontendUrl() {
@@ -19,6 +21,21 @@ function sanitizePhone(value) {
   const last10 = digits.slice(-10);
   return last10.length === 10 ? last10 : '9999999999';
 }
+
+const quoteCheckout = asyncHandler(async (req, res) => {
+  const { planSlug, billingCycle, action } = z.object({
+    planSlug: z.string().min(1),
+    billingCycle: z.enum(['monthly', 'annual']),
+    action: z.enum(['change_plan', 'renew']).optional().default('change_plan'),
+  }).parse(req.query);
+
+  const plan = await SubscriptionPlan.findOne({ slug: planSlug, isActive: true });
+  if (!plan) throw new ApiError(404, 'Plan not found', 'PLAN_NOT_FOUND');
+  if (plan.isCustom) throw new ApiError(400, 'Custom enterprise plans require contacting sales', 'CUSTOM_PLAN');
+
+  const quote = await quotePlanChange({ companyId: req.companyId, plan, billingCycle, action });
+  res.json({ success: true, data: quote });
+});
 
 const createCheckoutOrder = asyncHandler(async (req, res) => {
   const { planSlug, billingCycle, action } = z.object({
@@ -37,8 +54,75 @@ const createCheckoutOrder = asyncHandler(async (req, res) => {
   const company = await Company.findById(req.companyId);
   if (!company) throw new ApiError(404, 'Company not found', 'NOT_FOUND');
 
-  const baseAmount = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
-  const { subtotal, gstRate, gstAmount, totalAmount } = calculateInvoiceAmounts(baseAmount);
+  const quote = await quotePlanChange({ companyId: req.companyId, plan, billingCycle, action });
+  const companySnapshot = {
+    companyName: company.companyName,
+    email: company.email,
+    address: company.address || '',
+    city: company.city || '',
+    state: company.state || '',
+    postalCode: company.postalCode || '',
+    gstin: company.gstin || '',
+  };
+
+  // Remaining plan credit covers the full target plan price — no Cashfree order needed.
+  if (quote.totalAmount <= 0) {
+    const invoiceNumber = await nextInvoiceNumber();
+    const sub = await applyPlan(req.companyId, plan, {
+      billingCycle,
+      months: billingCycle === 'annual' ? 12 : 1,
+      paymentStatus: 'paid',
+      subscriptionStatus: 'active',
+      amount: quote.totalAmount,
+      carryForward: action === 'renew',
+    });
+    const invoice = await Invoice.create({
+      companyId: req.companyId,
+      subscriptionId: sub._id,
+      amount: 0,
+      status: 'paid',
+      paymentGateway: 'credit',
+      invoiceNumber,
+      planId: plan._id,
+      planName: plan.planName,
+      billingCycle,
+      action,
+      currency: 'INR',
+      planPrice: quote.planPrice,
+      creditApplied: quote.creditApplied,
+      creditNote: quote.creditNote,
+      subtotal: 0,
+      gstRate: quote.gstRate,
+      gstAmount: 0,
+      totalAmount: 0,
+      paidAt: new Date(),
+      companySnapshot,
+    });
+    await audit(req, 'billing.credit_plan_activated', 'Invoice', invoice._id, {
+      invoiceNumber,
+      planSlug: plan.slug,
+      billingCycle,
+      action,
+      planPrice: quote.planPrice,
+      creditApplied: quote.creditApplied,
+      creditNote: quote.creditNote,
+      totalAmount: 0,
+    });
+    const payload = {
+      planSlug: plan.slug,
+      planName: plan.planName,
+      subscriptionId: sub._id,
+      invoiceNumber: invoice.invoiceNumber,
+      status: 'paid',
+    };
+    emitCompanyAdmins(req.companyId, 'company:subscription_updated', payload);
+    emitSuperAdmin('admin:subscription_updated', { companyId: req.companyId, ...payload });
+    return res.json({
+      success: true,
+      data: { zeroPayable: true, subscription: sub, invoice, quote },
+    });
+  }
+
   const orderId = `EM_ORD_${Date.now()}_${randomBytes(4).toString('hex')}`;
 
   const meta = {
@@ -50,7 +134,7 @@ const createCheckoutOrder = asyncHandler(async (req, res) => {
 
   const cfOrder = await cashfreeService.createOrder({
     orderId,
-    orderAmount: totalAmount,
+    orderAmount: quote.totalAmount,
     customerDetails: {
       customer_id: String(req.companyId),
       customer_name: req.user.fullName || company.companyName,
@@ -63,7 +147,7 @@ const createCheckoutOrder = asyncHandler(async (req, res) => {
 
   const invoice = await Invoice.create({
     companyId: req.companyId,
-    amount: totalAmount,
+    amount: quote.totalAmount,
     status: 'pending',
     orderId,
     cfOrderId: cfOrder.cfOrderId,
@@ -74,19 +158,14 @@ const createCheckoutOrder = asyncHandler(async (req, res) => {
     billingCycle,
     action,
     currency: 'INR',
-    subtotal,
-    gstRate,
-    gstAmount,
-    totalAmount,
-    companySnapshot: {
-      companyName: company.companyName,
-      email: company.email,
-      address: company.address || '',
-      city: company.city || '',
-      state: company.state || '',
-      postalCode: company.postalCode || '',
-      gstin: company.gstin || '',
-    },
+    planPrice: quote.planPrice,
+    creditApplied: quote.creditApplied,
+    creditNote: quote.creditNote,
+    subtotal: quote.subtotal,
+    gstRate: quote.gstRate,
+    gstAmount: quote.gstAmount,
+    totalAmount: quote.totalAmount,
+    companySnapshot,
   });
 
   await audit(req, 'billing.checkout_created', 'Invoice', invoice._id, {
@@ -94,7 +173,9 @@ const createCheckoutOrder = asyncHandler(async (req, res) => {
     planSlug: plan.slug,
     billingCycle,
     action,
-    totalAmount,
+    planPrice: quote.planPrice,
+    creditApplied: quote.creditApplied,
+    totalAmount: quote.totalAmount,
   });
 
   res.json({
@@ -104,9 +185,10 @@ const createCheckoutOrder = asyncHandler(async (req, res) => {
       cfOrderId: cfOrder.cfOrderId,
       paymentSessionId: cfOrder.paymentSessionId,
       cashfreeMode: cashfreeService.cashfreeEnv(),
-      totalAmount,
+      totalAmount: quote.totalAmount,
       currency: 'INR',
       invoiceId: invoice._id,
+      quote,
     },
   });
 });
@@ -167,11 +249,20 @@ const cashfreeWebhook = asyncHandler(async (req, res) => {
   const isSuccess = type === 'PAYMENT_SUCCESS_WEBHOOK' || data?.payment?.payment_status === 'SUCCESS';
   if (isSuccess && orderId) {
     try {
-      await finalizePaidOrder({
-        orderId,
-        cfPaymentId: String(data?.payment?.cf_payment_id || ''),
-        source: 'webhook',
-      });
+      const invoice = await Invoice.findOne({ orderId }).select('_id totalAmount status').lean();
+      if (invoice) {
+        const webhookAmount = data?.order?.order_amount;
+        const hasAmount = webhookAmount !== undefined && webhookAmount !== null;
+        if (hasAmount && Number(webhookAmount) !== Number(invoice.totalAmount)) {
+          console.error(`[EntryMate webhook] amount mismatch for ${orderId}: webhook=${webhookAmount} invoice=${invoice.totalAmount}`);
+        } else if (invoice.status !== 'paid') {
+          await finalizePaidOrder({
+            orderId,
+            cfPaymentId: String(data?.payment?.cf_payment_id || ''),
+            source: 'webhook',
+          });
+        }
+      }
     } catch (e) {
       // Unknown orders / already-finalized events should not cause endless retries.
       console.error('[EntryMate webhook] finalize failed:', e.message);
@@ -207,4 +298,4 @@ const downloadInvoicePdf = asyncHandler(async (req, res) => {
   streamInvoicePdf(invoice, res);
 });
 
-module.exports = { createCheckoutOrder, verifyOrder, cashfreeWebhook, downloadInvoicePdf };
+module.exports = { quoteCheckout, createCheckoutOrder, verifyOrder, cashfreeWebhook, downloadInvoicePdf };
