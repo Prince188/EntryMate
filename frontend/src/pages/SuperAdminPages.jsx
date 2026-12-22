@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Building2, Users, MapPin, DoorOpen, CreditCard, IndianRupee, Search, Plus, Pencil, Power, Eye, RefreshCw, Wallet, ClipboardList, Settings as SettingsIcon, Mail, ShieldCheck } from 'lucide-react';
+import { Building2, Users, MapPin, DoorOpen, CreditCard, IndianRupee, Search, Plus, Pencil, Power, Eye, RefreshCw, Wallet, ClipboardList, Settings as SettingsIcon, Mail, ShieldCheck, Download } from 'lucide-react';
 import client, { apiErrorMessage } from '../api/client';
 import { useSocketEvent } from '../context/SocketContext';
 import { PlatformRenewalRequests } from '../components/RenewalRequests';
@@ -567,25 +567,46 @@ export function SuperLocationsPage() {
 
 export function SuperTransactionsPage() {
   const [data, setData] = useState(null);
+  const { toast, show } = useToast();
   useEffect(() => { client.get('/admin/transactions').then((r) => setData(r.data.data)).catch(() => setData({ invoices: [], collected: 0 })); }, []);
+  const downloadInvoice = async (inv) => {
+    try {
+      const res = await client.get(`/billing/invoices/${inv._id}/pdf`, { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `EntryMate-${inv.invoiceNumber || inv._id}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) { show(apiErrorMessage(e, 'Could not download invoice'), 'error'); }
+  };
   if (!data) return <Spinner />;
   return (
     <div>
-      <PageHeader title="Transactions" subtitle="Invoice records across all companies (Razorpay webhook-verified in production)." />
+      <PageHeader title="Transactions" subtitle="Invoice records across all companies (Cashfree webhook-verified in production)." />
       <StatCard icon={Wallet} label="Collected (paid invoices shown)" value={IN_RUPEE(data.collected)} />
       <Card className="mt-4">
         {data.invoices.length === 0 ? <EmptyState icon={Wallet} title="No transactions yet" message="Invoices are created when plans are assigned or changed." /> : (
           <div className="overflow-x-auto">
             <table className="w-full">
-              <thead className="bg-zinc-50 border-b border-zinc-200"><tr><th className={thCls}>Company</th><th className={thCls}>Amount</th><th className={thCls}>Status</th><th className={thCls}>Date</th><th className={thCls}>Razorpay</th></tr></thead>
+              <thead className="bg-zinc-50 border-b border-zinc-200"><tr><th className={thCls}>Company</th><th className={thCls}>Amount</th><th className={thCls}>Status</th><th className={thCls}>Date</th><th className={thCls}>Cashfree</th><th className={thCls}>Invoice</th></tr></thead>
               <tbody className="divide-y divide-zinc-200">
                 {data.invoices.map((inv) => (
                   <tr key={inv._id}>
                     <td className={tdCls}><span className="font-semibold text-zinc-900 block">{inv.companyId?.companyName}</span><span className="text-xs text-zinc-500">{inv.companyId?.companyCode}</span></td>
-                    <td className={tdCls}>{IN_RUPEE(inv.amount)}</td>
+                    <td className={tdCls}>{IN_RUPEE(inv.totalAmount || inv.amount)}</td>
                     <td className={tdCls}><Badge status={inv.status === 'paid' ? 'approved' : inv.status === 'pending' ? 'pending_approval' : 'rejected'}>{inv.status}</Badge></td>
                     <td className={tdCls}>{fmtDateTime(inv.createdAt)}{inv.paidAt && <span className="block text-xs text-zinc-500">Paid {fmtDate(inv.paidAt)}</span>}</td>
-                    <td className={tdCls}><span className="font-mono text-xs text-zinc-500">{inv.razorpayPaymentId || inv.razorpayOrderId || '—'}</span></td>
+                    <td className={tdCls}><span className="font-mono text-xs text-zinc-500">{inv.cfPaymentId || inv.orderId || '—'}</span></td>
+                    <td className={tdCls}>
+                      {inv.status === 'paid' ? (
+                        <Button variant="secondary" className="px-2.5 py-1.5 text-xs" onClick={() => downloadInvoice(inv)}>
+                          <Download className="h-3.5 w-3.5" /> PDF
+                        </Button>
+                      ) : <span className="font-mono text-xs text-zinc-500">{inv.invoiceNumber || '—'}</span>}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -593,6 +614,7 @@ export function SuperTransactionsPage() {
           </div>
         )}
       </Card>
+      <Toast toast={toast} />
     </div>
   );
 }
@@ -630,7 +652,7 @@ export function SuperSettingsPage() {
   if (!data) return <Spinner />;
   const rows = [
     ['Email provider', data.emailProvider, 'Set RESEND_API_KEY in backend/.env to send via Resend; otherwise emails are logged + stored as Notification records.'],
-    ['Payments (Razorpay)', data.razorpayConfigured ? 'Configured (RAZORPAY_KEY_SECRET set)' : 'Not configured', 'In production, plan activation happens only after Razorpay payment verification / webhook.'],
+    ['Payments (Cashfree)', data.cashfreeConfigured ? `Configured (${data.cashfreeEnv || 'sandbox'} mode)` : 'Not configured', 'Plan activation happens only after Cashfree payment verification / signed webhook. Set CASHFREE_APP_ID, CASHFREE_SECRET_KEY and CASHFREE_ENV in backend/.env.'],
     ['OTP expiry', `${data.otpExpiryMinutes} minutes`, 'Default; companies can override in Settings.'],
     ['Gate pass validity', `${data.passValidityHours} hours`, 'Default maximum; a pass also expires after the visit date window.'],
   ];

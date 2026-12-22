@@ -12,6 +12,7 @@ const RenewalRequest = require('../models/RenewalRequest');
 const { ensureCurrentPeriod, recordPeriod, syncCurrentPeriod } = require('../services/subscriptionHistoryService');
 const { sendEmail } = require('../services/notificationService');
 const { emitCompanyAdmins, emitSuperAdmin } = require('../services/realtimeService');
+const { isCashfreeConfigured, cashfreeEnv } = require('../services/cashfreeService');
 const { publicUser } = require('./authController');
 
 const dashboard = asyncHandler(async (req, res) => {
@@ -503,7 +504,8 @@ const auditLogs = asyncHandler(async (req, res) => {
 const platformSettings = asyncHandler(async (req, res) => {
   res.json({
     success: true, data: {
-      razorpayConfigured: Boolean(process.env.RAZORPAY_KEY_SECRET),
+      cashfreeConfigured: isCashfreeConfigured(),
+      cashfreeEnv: cashfreeEnv(),
       emailProvider: process.env.RESEND_API_KEY ? 'Resend' : 'Console (RESEND_API_KEY not set)',
       otpExpiryMinutes: parseInt(process.env.OTP_EXPIRY_MINUTES || '30', 10),
       passValidityHours: parseInt(process.env.PASS_VALIDITY_HOURS || '12', 10),

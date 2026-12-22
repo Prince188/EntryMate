@@ -10,6 +10,7 @@ const { ApiError, asyncHandler, audit, paginate, sendList, startOfDay, endOfDay,
 const { usageSummary, assertCanActivateLocation, assertCanActivateGate, assertCanAddUser, applyPlan } = require('../services/subscriptionService');
 const { sendEmail } = require('../services/notificationService');
 const { emitToRooms, emitCompanyAdmins } = require('../services/realtimeService');
+const { isCashfreeConfigured, cashfreeEnv } = require('../services/cashfreeService');
 const { publicUser } = require('./authController');
 
 /**
@@ -52,7 +53,7 @@ const updateMyCompany = asyncHandler(async (req, res) => {
   const data = z.object({
     companyName: z.string().min(2).optional(), phone: z.string().optional(), email: z.string().email().optional(),
     address: z.string().optional(), city: z.string().optional(), state: z.string().optional(), postalCode: z.string().optional(),
-    logo: z.string().optional(), timezone: z.string().optional(),
+    gstin: z.string().optional(), logo: z.string().optional(), timezone: z.string().optional(),
     settings: z.object({
       passValidityHours: z.number().min(1).max(720).optional(),
       otpExpiryMinutes: z.number().min(1).max(1440).optional(),
@@ -478,7 +479,16 @@ const mySubscription = asyncHandler(async (req, res) => {
   const usage = await usageSummary(req.companyId);
   const plans = await SubscriptionPlan.find({ isActive: true }).sort({ monthlyPrice: 1 }).lean();
   const invoices = await Invoice.find({ companyId: req.companyId }).sort({ createdAt: -1 }).limit(20).lean();
-  res.json({ success: true, data: { ...usage, plans, invoices } });
+  res.json({
+    success: true,
+    data: {
+      ...usage,
+      plans,
+      invoices,
+      cashfreeEnabled: isCashfreeConfigured(),
+      cashfreeMode: cashfreeEnv(),
+    },
+  });
 });
 
 const changePlan = asyncHandler(async (req, res) => {
@@ -487,8 +497,8 @@ const changePlan = asyncHandler(async (req, res) => {
   if (!plan) throw new ApiError(404, 'Plan not found');
   const months = billingCycle === 'annual' ? 12 : 1;
   const amount = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
-  if (process.env.RAZORPAY_KEY_SECRET && process.env.NODE_ENV === 'production') {
-    throw new ApiError(400, 'Payment integration: complete Razorpay checkout first, then the webhook activates the plan.', 'PAYMENT_REQUIRED');
+  if (isCashfreeConfigured()) {
+    throw new ApiError(400, 'Complete Cashfree checkout for this plan. Activation happens only after payment verification.', 'PAYMENT_REQUIRED');
   }
   const sub = await applyPlan(req.companyId, plan, { billingCycle, months, paymentStatus: 'paid', subscriptionStatus: 'active', amount });
   await Invoice.create({ companyId: req.companyId, subscriptionId: sub._id, amount, status: 'paid', paidAt: new Date() });

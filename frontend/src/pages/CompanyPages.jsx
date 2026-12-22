@@ -85,7 +85,7 @@ export function CompanyDashboard() {
     try {
       const gateId = inv.gateId?._id || inv.gateId;
       const { data: res } = await client.post(`/approvals/${inv._id}/approve`, gateId ? { gateId } : {});
-      if (res.data.gatePass) {
+      if (inv.invitationSource !== 'walk_in' && res.data.gatePass && (res.data.gatePass.otp || res.data.gatePass.qrToken)) {
         show(`Approved ${inv.visitorId?.fullName || inv.referenceId}. Gate pass issued.`);
         setIssuedPass({ ...res.data.gatePass, referenceId: inv.referenceId, invitation: inv });
       } else {
@@ -620,7 +620,7 @@ export function VisitorsPage() {
 
 export function GatePassModal({ pass, onClose }) {
   const { toast, show } = useToast();
-  if (!pass) return null;
+  if (!pass || (!pass.otp && !pass.qrToken) || pass.invitation?.invitationSource === 'walk_in') return null;
   const inv = pass.invitation;
   const isVisitor = inv.visitorId && typeof inv.visitorId === 'object' ? inv.visitorId : pass.visitor;
   const copy = async (text, label) => { try { await navigator.clipboard.writeText(text); show(`${label} copied`); } catch { show('Copy failed — select and copy manually', 'error'); } };
@@ -1082,7 +1082,7 @@ export function ApprovalsPage() {
     try {
       const selectedGateId = gateChoices[inv._id] || inv.gateId?._id || inv.gateId;
       const { data } = await client.post(`/approvals/${inv._id}/approve`, selectedGateId ? { gateId: selectedGateId } : {});
-      if (data.data.gatePass) {
+      if (inv.invitationSource !== 'walk_in' && data.data.gatePass && (data.data.gatePass.otp || data.data.gatePass.qrToken)) {
         show(`Approved ${inv.visitorId?.fullName}. Gate pass issued.`);
         setIssuedPass({ ...data.data.gatePass, referenceId: inv.referenceId, invitation: inv });
       } else {

@@ -21,6 +21,7 @@
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.5.0",
     "morgan": "^1.10.0",
+    "pdfkit": "^0.21.0",
     "qrcode": "^1.5.3",
     "resend": "^3.5.0",
     "socket.io": "^4.8.4",

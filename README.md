@@ -13,7 +13,7 @@ Apple-style minimal black-and-white theme, applied structurally (not just recolo
 - **Frontend:** React + Vite, React Router, Axios, Tailwind CSS, Lucide icons, `react-qr-code` (pass display), `html5-qrcode` (live camera scanning)
 - **Backend:** Node/Express, MongoDB + Mongoose, JWT (15-min access + rotating 7-day refresh cookie), bcrypt, Zod validation, Helmet, CORS, express-rate-limit
 - **Email:** Resend when `RESEND_API_KEY` is set; otherwise emails are logged to console and stored as `Notification` records (local dev works with zero config)
-- **Payments:** Razorpay-ready (webhook-verified activation in production; see *Subscription & billing* below)
+- **Payments:** Cashfree Payment Gateway v3 (sandbox/production checkout, signed webhook verification, server-side order verification, downloadable GST PDF invoices via `pdfkit`; see *Subscription & billing* below)
 
 ## Quick start
 
@@ -31,6 +31,20 @@ npm run install:all                    # installs backend, frontend and root hel
 ```
 
 `.env` essentials: `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `OTP_PEPPER`, `FRONTEND_URL=http://localhost:5173`, optional `RESEND_API_KEY` / `RESEND_FROM`.
+
+**Cashfree & GST invoices (optional in dev, required for live checkout):**
+```env
+CASHFREE_APP_ID=                 # Cashfree Dashboard → Developers → API Keys
+CASHFREE_SECRET_KEY=
+CASHFREE_WEBHOOK_SECRET=         # optional override; defaults to CASHFREE_SECRET_KEY
+CASHFREE_ENV=sandbox             # sandbox | production
+BACKEND_URL=http://localhost:5000 # public backend URL, used for order_meta.notify_url
+BILLING_LEGAL_NAME=EntryMate Technologies Pvt Ltd
+BILLING_GSTIN=
+BILLING_ADDRESS=Surat, Gujarat, India
+BILLING_GST_RATE=18
+```
+Without `CASHFREE_APP_ID` + `CASHFREE_SECRET_KEY`, `/companies/subscription` reports `cashfreeEnabled: false` and the Subscription page keeps the dev plan-change flow. Company admins can add their **GSTIN** in Office & Company Settings; it is snapshotted onto invoices for the buyer block.
 
 ### 3. Run
 ```bash
@@ -79,8 +93,8 @@ Seed includes: Surat Head Office (active; Main + Visitor gates active, Delivery 
 ```
 backend/src/
   models/        Company, User, Subscription(+Plan, Invoice), LocationGate, Visitor(+Invitation, Link, Pass, Log), AuditNotification
-  controllers/   auth, admin, company (locations/gates/users), visitor (invitations/links/approvals), gate (verification/walk-in), reports
-  services/      subscriptionService (entitlements), gatePassService (OTP/QR issue+email), notificationService (Resend/console)
+  controllers/   auth, admin, company (locations/gates/users), visitor (invitations/links/approvals), gate (verification/walk-in), reports, billing (Cashfree checkout/verify/webhook/PDF)
+  services/      subscriptionService (entitlements), gatePassService (OTP/QR issue+email), notificationService (Resend/console), cashfreeService (PG v3 REST + webhook HMAC), billingService (GST totals, invoice numbers, idempotent finalize), invoicePdfService (pdfkit GST invoice)
   middleware/    auth (JWT + role guards), error (consistent {success,code,message})
   routes/        /api/v1 … (see PRD §23)
   seed/seed.js   plans + demo company (idempotent: skips if data exists)
@@ -95,14 +109,23 @@ frontend/src/
 ```
 
 ## API base
-`/api/v1` — auth (`register-company`, `login`, `refresh`, `logout`, `forgot/reset-password`), super-admin (`/admin/*`), company (`/companies/me|dashboard|subscription`), `/locations`, `/gates`, `/users`, `/visitors/invitations`, `/registration-links`, public `/public/registration/:token`, `/approvals/*`, gate (`verify-otp`, `verify-qr`, `check-in`, `check-out`, `current-visitors`, `expected`, `history`, `walk-in`), `/reports/*`. All responses use `{ success, data, meta? }` / `{ success:false, code, message }`.
+`/api/v1` — auth (`register-company`, `login`, `refresh`, `logout`, `forgot/reset-password`), super-admin (`/admin/*`), company (`/companies/me|dashboard|subscription`), `/locations`, `/gates`, `/users`, `/visitors/invitations`, `/registration-links`, public `/public/registration/:token`, `/approvals/*`, gate (`verify-otp`, `verify-qr`, `check-in`, `check-out`, `current-visitors`, `expected`, `history`, `walk-in`), `/reports/*`, billing (`POST /billing/checkout-order`, `POST /billing/verify-order`, `GET /billing/invoices/:id/pdf`, public `POST /webhooks/cashfree`). All responses use `{ success, data, meta? }` / `{ success:false, code, message }`.
 
 ## Subscription & billing note
 
 Company admins can submit a renewal request from Subscription. Platform admins can review or decline requests under Subscriptions and record a note. A request does not collect payment or extend the subscription. The platform team must update the subscription separately after confirming the arrangement.
 
 The API exposes `/api/v1/health` for process liveness and `/api/v1/ready` for database readiness. A hosting monitor can poll these endpoints once deployed.
-Plans are DB-configured (Starter ₹999/1 loc/2 gates · Growth ₹1,999/3/8 · Business ₹3,999/10/25 · Enterprise custom). In development, plan changes activate immediately. **In production with `RAZORPAY_KEY_SECRET` set**, the plan-change endpoint refuses to self-activate — activation must happen after Razorpay payment verification/webhook (never trust a frontend “payment success”). Invoice records are created for every change.
+Plans are DB-configured (Starter ₹999/1 loc/2 gates · Growth ₹1,999/3/8 · Business ₹3,999/10/25 · Enterprise custom). In development without Cashfree keys, plan changes activate immediately via `POST /api/v1/companies/subscription/change-plan`.
+
+**With Cashfree configured (`CASHFREE_APP_ID` + `CASHFREE_SECRET_KEY`):**
+- `POST /api/v1/billing/checkout-order` computes the price server-side from the plan (monthly/annual) plus `BILLING_GST_RATE` GST, creates a Cashfree order (`POST /orders`, API version `2023-08-01`) and a `pending` `Invoice` with an `EM_ORD_...` order ID, and returns the Cashfree `paymentSessionId` for the JS v3 checkout.
+- The frontend opens Cashfree checkout (`redirectTarget: '_modal'`), then calls `POST /api/v1/billing/verify-order`. Redirect flows returning to `/app/subscription?cf_order_id=...` are verified automatically. `verify-order` loads the invoice scoped to the caller's company, fetches the order + payments from Cashfree, requires `PAID` with a matching amount, and finalizes the invoice.
+- `POST /api/v1/webhooks/cashfree` verifies the `x-webhook-signature` HMAC-SHA256 of `x-webhook-timestamp + raw body` (using `CASHFREE_WEBHOOK_SECRET` or `CASHFREE_SECRET_KEY`), finalizes `PAYMENT_SUCCESS_WEBHOOK` idempotently (an order activates the plan + `SubscriptionPeriod` at most once even if verify and webhook race), and marks pending invoices `failed` on `PAYMENT_FAILED_WEBHOOK` / `PAYMENT_USER_DROPPED_WEBHOOK`. Configure the webhook URL in the Cashfree dashboard as `https://<BACKEND_URL>/api/v1/webhooks/cashfree`.
+- Paid invoices get a sequential number (`INV-<year>-000001`) and a downloadable GST Tax Invoice PDF from `GET /api/v1/billing/invoices/:id/pdf` (company admin for own company, or super admin).
+- `POST /api/v1/companies/subscription/change-plan` refuses to self-activate while Cashfree is configured (`400 PAYMENT_REQUIRED`).
+
+Invoices store `orderId`, `cfOrderId`, `cfPaymentId`, `paymentSessionId`, plan/billing snapshot, `subtotal`, `gstRate`, `gstAmount`, `totalAmount` and a `companySnapshot` (name, email, address, GSTIN) for the PDF.
 
 ## Production deployment
 - Frontend → Vercel (`npm run build` in `frontend/`; set `VITE_API_URL` if API is on another origin, and allow that origin in backend `FRONTEND_URL` — comma-separated for multiple)

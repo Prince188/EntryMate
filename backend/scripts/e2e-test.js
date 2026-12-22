@@ -9,6 +9,14 @@ process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-long-enough';
 process.env.OTP_PEPPER = 'test-pepper';
 process.env.NODE_ENV = 'test';
 process.env.FRONTEND_URL = 'http://localhost:5173';
+process.env.CASHFREE_APP_ID = 'test-cashfree-app-id';
+process.env.CASHFREE_SECRET_KEY = 'test-cashfree-secret-key';
+process.env.CASHFREE_ENV = 'sandbox';
+process.env.BACKEND_URL = 'http://localhost:5000';
+process.env.BILLING_LEGAL_NAME = 'EntryMate Technologies Pvt Ltd';
+process.env.BILLING_GSTIN = '24ABCDE1234F1Z5';
+process.env.BILLING_ADDRESS = 'Surat, Gujarat, India';
+process.env.BILLING_GST_RATE = '18';
 
 const { MongoMemoryServer } = require('mongodb-memory-server');
 
@@ -28,6 +36,24 @@ async function main() {
   await seedIfEmpty();
   const app = require('../src/app');
   const { initRealtime, closeRealtime } = require('../src/services/realtimeService');
+  const cashfreeService = require('../src/services/cashfreeService');
+  const { Invoice, SubscriptionPeriod } = require('../src/models/Subscription');
+  const crypto = require('crypto');
+
+  // Stub Cashfree REST calls (no live network in E2E); keep HMAC verification real.
+  const cfCalls = { createOrder: [], fetchOrderStatus: [] };
+  const paidOrders = new Map();
+  cashfreeService.createOrder = async (args) => {
+    cfCalls.createOrder.push(args);
+    const cfOrderId = `CF_ORD_${Date.now()}_${cfCalls.createOrder.length}`;
+    return { cfOrderId, paymentSessionId: `session_${cfOrderId}`, orderStatus: 'ACTIVE' };
+  };
+  cashfreeService.fetchOrderStatus = async (orderId) => {
+    cfCalls.fetchOrderStatus.push(orderId);
+    const state = paidOrders.get(orderId);
+    if (!state) return { orderStatus: 'ACTIVE', orderAmount: 0, cfPaymentId: '', paymentStatus: 'PENDING', paymentMessage: '' };
+    return state;
+  };
   const server = app.listen(0);
   initRealtime(server);
   const socketOrigin = `http://127.0.0.1:${server.address().port}`;
@@ -343,6 +369,106 @@ async function main() {
   check('super admin upgrades Company B to Business plan', r.status === 200 && r.json.data.gateLimitSnapshot === 25, JSON.stringify(r.json).slice(0, 200));
   r = await call('PATCH', `/gates/${gB3._id}/status`, { token: OBT, body: { status: 'active' } });
   check('after upgrade, Company B 3rd gate activates', r.status === 200, JSON.stringify(r.json).slice(0, 180));
+
+  // 15b. Cashfree live checkout, GST invoices, webhook verification & PDF download
+  r = await call('GET', '/companies/subscription', { token: OAT });
+  check('subscription exposes cashfreeEnabled + cashfreeMode', r.status === 200 && r.json.data.cashfreeEnabled === true && r.json.data.cashfreeMode === 'sandbox', JSON.stringify(r.json.data && { enabled: r.json.data.cashfreeEnabled, mode: r.json.data.cashfreeMode }));
+  r = await call('GET', '/admin/settings', { token: ST });
+  check('admin settings exposes cashfreeConfigured + cashfreeEnv', r.status === 200 && r.json.data.cashfreeConfigured === true && r.json.data.cashfreeEnv === 'sandbox', JSON.stringify(r.json.data));
+
+  r = await call('PATCH', '/companies/me', { token: OAT, body: { address: 'Updated Tower 1', city: 'Surat', gstin: '24abcde1234f1z5' } });
+  check('company GSTIN saved uppercased', r.status === 200 && r.json.data.gstin === '24ABCDE1234F1Z5', JSON.stringify(r.json).slice(0, 160));
+
+  r = await call('POST', '/billing/checkout-order', { token: OAT, body: { planSlug: 'enterprise', billingCycle: 'monthly' } });
+  check('custom enterprise plan cannot be checked out (400)', r.status === 400, JSON.stringify(r.json).slice(0, 160));
+
+  r = await call('POST', '/billing/checkout-order', { token: OAT, body: { planSlug: 'growth', billingCycle: 'monthly', action: 'renew', amount: 1 } });
+  check('checkout-order creates Cashfree order with server-computed GST total', r.status === 200 && r.json.data.totalAmount === 2359 && r.json.data.currency === 'INR' && /^EM_ORD_\d+_[a-f0-9]+$/.test(r.json.data.orderId || '') && !!r.json.data.cfOrderId && !!r.json.data.paymentSessionId && r.json.data.cashfreeMode === 'sandbox', JSON.stringify(r.json).slice(0, 320));
+  check('checkout-order sends server-computed amount + notify_url to Cashfree', cfCalls.createOrder.length === 1 && cfCalls.createOrder[0].orderAmount === 2359 && cfCalls.createOrder[0].orderMeta.notify_url === 'http://localhost:5000/api/v1/webhooks/cashfree' && String(cfCalls.createOrder[0].orderMeta.return_url).startsWith('http://localhost:5173/app/subscription?cf_order_id='), JSON.stringify(cfCalls.createOrder[0]).slice(0, 320));
+  const cfOrder1 = r.json.data;
+  const inv1Db = await Invoice.findById(cfOrder1.invoiceId).lean();
+  check('pending invoice persisted with GST snapshot + company snapshot', inv1Db && inv1Db.status === 'pending' && inv1Db.subtotal === 1999 && inv1Db.gstRate === 18 && inv1Db.gstAmount === 360 && inv1Db.totalAmount === 2359 && inv1Db.amount === 2359 && inv1Db.planName === 'Growth' && inv1Db.billingCycle === 'monthly' && inv1Db.action === 'renew' && inv1Db.companySnapshot?.companyName === 'Company A Corp' && inv1Db.companySnapshot?.gstin === '24ABCDE1234F1Z5', JSON.stringify(inv1Db).slice(0, 320));
+
+  r = await call('POST', '/billing/verify-order', { token: OAT, body: { orderId: cfOrder1.orderId } });
+  check('verify-order rejects unpaid order (400 PAYMENT_NOT_COMPLETED)', r.status === 400 && r.json.code === 'PAYMENT_NOT_COMPLETED', JSON.stringify(r.json).slice(0, 200));
+
+  r = await call('POST', '/billing/verify-order', { token: OBT, body: { orderId: cfOrder1.orderId } });
+  check('verify-order enforces tenant isolation for another company (404/403)', [403, 404].includes(r.status), JSON.stringify(r.json).slice(0, 200));
+
+  const pgCountBefore1 = await SubscriptionPeriod.countDocuments({ companyId: companyA._id });
+  paidOrders.set(cfOrder1.orderId, { orderStatus: 'PAID', orderAmount: 2359, cfPaymentId: 'CF_PAY_1001', paymentStatus: 'SUCCESS', paymentMessage: 'Payment successful' });
+  r = await call('POST', '/billing/verify-order', { token: OAT, body: { orderId: cfOrder1.orderId } });
+  const paidInv1 = r.json.data?.invoice;
+  const subAfterVerify = r.json.data?.subscription;
+  const pgCountAfter1 = await SubscriptionPeriod.countDocuments({ companyId: companyA._id });
+  check('verify-order marks invoice paid, assigns invoiceNumber, activates plan + period', r.status === 200 && paidInv1?.status === 'paid' && /^INV-\d{4}-\d{6}$/.test(paidInv1?.invoiceNumber || '') && paidInv1?.cfPaymentId === 'CF_PAY_1001' && !!paidInv1?.subscriptionId && paidInv1?.paidAt && subAfterVerify?.paymentStatus === 'paid' && subAfterVerify?.subscriptionStatus === 'active' && pgCountAfter1 === pgCountBefore1 + 1, JSON.stringify({ status: r.status, inv: paidInv1, sub: subAfterVerify?.subscriptionStatus, pgBefore: pgCountBefore1, pgAfter: pgCountAfter1 }).slice(0, 420));
+  const verifyEndDate1 = subAfterVerify?.endDate;
+
+  r = await call('POST', '/billing/verify-order', { token: OAT, body: { orderId: cfOrder1.orderId } });
+  const pgCountAfterVerifyAgain = await SubscriptionPeriod.countDocuments({ companyId: companyA._id });
+  const subStill = await require('../src/models/Subscription').Subscription.findOne({ companyId: companyA._id }).lean();
+  check('verify-order is idempotent for already-paid order (no duplicate period / no re-apply)', r.status === 200 && r.json.data?.invoice?.status === 'paid' && r.json.data?.alreadyProcessed === true && pgCountAfterVerifyAgain === pgCountAfter1 && new Date(subStill.endDate).getTime() === new Date(verifyEndDate1).getTime(), JSON.stringify({ status: r.status, alreadyProcessed: r.json.data?.alreadyProcessed, pg: pgCountAfterVerifyAgain }).slice(0, 260));
+
+  // Webhook: invalid signature rejected
+  const webhookUrl = `${base}/webhooks/cashfree`;
+  const sendWebhook = async (payload, { ts = String(Math.floor(Date.now() / 1000)), sig } = {}) => {
+    const raw = JSON.stringify(payload);
+    const signature = sig !== undefined ? sig : crypto.createHmac('sha256', process.env.CASHFREE_SECRET_KEY).update(ts + raw).digest('base64');
+    const res = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-webhook-timestamp': ts, 'x-webhook-signature': signature },
+      body: raw,
+    });
+    const text = await res.text();
+    let json; try { json = JSON.parse(text); } catch { json = { raw: text }; }
+    return { status: res.status, json };
+  };
+  const badHook = await sendWebhook({ type: 'PAYMENT_SUCCESS_WEBHOOK', data: { order: { order_id: cfOrder1.orderId }, payment: { cf_payment_id: 'CF_PAY_1001', payment_status: 'SUCCESS' } } }, { sig: 'invalid-signature' });
+  check('cashfree webhook rejects invalid x-webhook-signature (400 INVALID_WEBHOOK_SIGNATURE)', badHook.status === 400 && badHook.json.code === 'INVALID_WEBHOOK_SIGNATURE', JSON.stringify(badHook.json).slice(0, 200));
+
+  // Webhook: valid signed success finalizes a fresh order, idempotent on replay
+  r = await call('POST', '/billing/checkout-order', { token: OAT, body: { planSlug: 'growth', billingCycle: 'annual', action: 'change_plan' } });
+  check('annual checkout-order GST totals (19990 + 18% = 23588)', r.status === 200 && r.json.data.totalAmount === 23588, JSON.stringify(r.json).slice(0, 220));
+  const cfOrder2 = r.json.data;
+  const pgCountBefore2 = await SubscriptionPeriod.countDocuments({ companyId: companyA._id });
+  const successPayload = {
+    type: 'PAYMENT_SUCCESS_WEBHOOK',
+    data: { order: { order_id: cfOrder2.orderId }, payment: { cf_payment_id: 777002, payment_status: 'SUCCESS', payment_message: 'Payment successful' } },
+  };
+  const hook1 = await sendWebhook(successPayload);
+  const inv2AfterHook = await Invoice.findById(cfOrder2.invoiceId).lean();
+  const pgCountAfter2 = await SubscriptionPeriod.countDocuments({ companyId: companyA._id });
+  const subAfterHook = await require('../src/models/Subscription').Subscription.findOne({ companyId: companyA._id }).lean();
+  check('valid signed PAYMENT_SUCCESS_WEBHOOK finalizes invoice + activates annual plan', hook1.status === 200 && hook1.json.success === true && hook1.json.received === true && inv2AfterHook.status === 'paid' && inv2AfterHook.cfPaymentId === '777002' && /^INV-\d{4}-\d{6}$/.test(inv2AfterHook.invoiceNumber || '') && subAfterHook.billingCycle === 'annual' && subAfterHook.paymentStatus === 'paid' && pgCountAfter2 === pgCountBefore2 + 1, JSON.stringify({ hook: hook1.json, inv: inv2AfterHook, sub: subAfterHook.billingCycle, pgBefore: pgCountBefore2, pgAfter: pgCountAfter2 }).slice(0, 420));
+
+  const replay = await sendWebhook(successPayload);
+  const inv2AfterReplay = await Invoice.findById(cfOrder2.invoiceId).lean();
+  const pgCountAfterReplay = await SubscriptionPeriod.countDocuments({ companyId: companyA._id });
+  const subAfterReplay = await require('../src/models/Subscription').Subscription.findOne({ companyId: companyA._id }).lean();
+  check('replayed PAYMENT_SUCCESS_WEBHOOK is idempotent (no duplicate SubscriptionPeriod, same endDate, invoice unchanged)', replay.status === 200 && replay.json.success === true && pgCountAfterReplay === pgCountAfter2 && inv2AfterReplay.invoiceNumber === inv2AfterHook.invoiceNumber && new Date(subAfterReplay.endDate).getTime() === new Date(subAfterHook.endDate).getTime(), JSON.stringify({ replay: replay.json, pgBefore: pgCountAfter2, pgAfter: pgCountAfterReplay }).slice(0, 260));
+
+  // Webhook: failed payment marks pending invoice failed
+  r = await call('POST', '/billing/checkout-order', { token: OAT, body: { planSlug: 'starter', billingCycle: 'monthly' } });
+  const cfOrder3 = r.json.data;
+  const failHook = await sendWebhook({ type: 'PAYMENT_FAILED_WEBHOOK', data: { order: { order_id: cfOrder3.orderId }, payment: { cf_payment_id: 'CF_PAY_FAIL_1', payment_status: 'FAILED', payment_message: 'Insufficient funds' } } });
+  const inv3 = await Invoice.findById(cfOrder3.invoiceId).lean();
+  check('PAYMENT_FAILED_WEBHOOK marks pending invoice failed with reason', failHook.status === 200 && inv3.status === 'failed' && inv3.failureReason === 'Insufficient funds', JSON.stringify({ hook: failHook.json, inv: inv3 }).slice(0, 260));
+
+  // PDF invoice download
+  const pdfUrl = `${base}/billing/invoices/${paidInv1._id}/pdf`;
+  const fetchPdf = async (token) => {
+    const res = await fetch(pdfUrl, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const buf = Buffer.from(await res.arrayBuffer());
+    return { status: res.status, contentType: res.headers.get('content-type') || '', disposition: res.headers.get('content-disposition') || '', buf };
+  };
+  const ownPdf = await fetchPdf(OAT);
+  check('company admin downloads own paid invoice PDF (200, application/pdf, %PDF-)', ownPdf.status === 200 && ownPdf.contentType.includes('application/pdf') && ownPdf.buf.slice(0, 5).toString() === '%PDF-' && ownPdf.buf.length > 1000 && ownPdf.disposition.includes(`EntryMate-${paidInv1.invoiceNumber}.pdf`), JSON.stringify({ status: ownPdf.status, ct: ownPdf.contentType, disp: ownPdf.disposition, len: ownPdf.buf.length }).slice(0, 260));
+  const superPdf = await fetchPdf(ST);
+  check('super admin downloads paid invoice PDF (200, application/pdf, %PDF-)', superPdf.status === 200 && superPdf.contentType.includes('application/pdf') && superPdf.buf.slice(0, 5).toString() === '%PDF-', JSON.stringify({ status: superPdf.status, ct: superPdf.contentType }).slice(0, 200));
+  const otherPdf = await fetchPdf(OBT);
+  check('another company admin cannot download invoice PDF (404/403)', [403, 404].includes(otherPdf.status), JSON.stringify({ status: otherPdf.status }).slice(0, 120));
+  const unpaidRes = await fetch(`${base}/billing/invoices/${cfOrder3.invoiceId}/pdf`, { headers: { Authorization: `Bearer ${OAT}` } });
+  check('PDF download requires paid invoice (400)', unpaidRes.status === 400, JSON.stringify({ status: unpaidRes.status }).slice(0, 120));
 
   // 16. cancelled invitation pass invalidated
   r = await call('POST', '/visitors/invitations', { token: HT, body: { visitorName: 'Cancel Me', visitorPhone: '+91 90000 44444', visitorEmail: 'cancel@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, purpose: 'will cancel', visitDate: todayStr, approveImmediately: true } });

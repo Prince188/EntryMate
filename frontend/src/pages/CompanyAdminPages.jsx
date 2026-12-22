@@ -9,6 +9,7 @@ import { useSocketEvent } from '../context/SocketContext';
 import { CompanyRenewalRequests } from '../components/RenewalRequests';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Textarea, Toast, tdCls, thCls, useToast } from '../components/ui';
 import { IN_RUPEE, fmtDate, fmtDateTime, statusLabel, COMPANY_STAFF_ROLES } from '../utils/format';
+import { loadCashfree } from '../utils/cashfree';
 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
@@ -442,11 +443,68 @@ export function SubscriptionPage() {
   useEffect(() => { load(); }, [load]);
   useSocketEvent('company:subscription_updated', load);
 
-  const change = async (plan, cycle) => {
+  const verifyOrder = useCallback(async (orderId, successMessage) => {
     setBusy(true);
-    try { await client.post('/companies/subscription/change-plan', { planSlug: plan.slug, billingCycle: cycle }); show(`Switched to ${plan.planName} (${cycle}). Entitlements updated immediately.`); setConfirmPlan(null); load(); }
-    catch (e) { show(apiErrorMessage(e, 'Could not change plan'), 'error'); }
+    try {
+      await client.post('/billing/verify-order', { orderId });
+      show(successMessage || 'Payment verified. Your plan is now active.');
+    } catch (e) {
+      show(apiErrorMessage(e, 'Could not verify payment'), 'error');
+    } finally {
+      setBusy(false);
+      load();
+    }
+  }, [load, show]);
+
+  // Redirect-based Cashfree checkout returns to /app/subscription?cf_order_id=...
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const cfOrderId = params.get('cf_order_id');
+    if (!cfOrderId) return;
+    params.delete('cf_order_id');
+    const qs = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`);
+    verifyOrder(cfOrderId);
+  }, [verifyOrder]);
+
+  const change = async (plan, cycle, action = 'change_plan') => {
+    setBusy(true);
+    try {
+      if (data?.cashfreeEnabled) {
+        const { data: orderRes } = await client.post('/billing/checkout-order', { planSlug: plan.slug, billingCycle: cycle, action });
+        const order = orderRes.data;
+        const cashfree = await loadCashfree(order.cashfreeMode || data.cashfreeMode);
+        const outcome = await cashfree.checkout({ paymentSessionId: order.paymentSessionId, redirectTarget: '_modal' });
+        setConfirmPlan(null);
+        if (outcome?.error) {
+          show(outcome.error?.message || 'Payment was not completed.', 'error');
+          return;
+        }
+        await verifyOrder(order.orderId, action === 'renew'
+          ? `Renewed ${plan.planName} (${cycle}). Payment verified.`
+          : `Switched to ${plan.planName} (${cycle}). Payment verified.`);
+      } else {
+        await client.post('/companies/subscription/change-plan', { planSlug: plan.slug, billingCycle: cycle });
+        show(`Switched to ${plan.planName} (${cycle}). Entitlements updated immediately.`);
+        setConfirmPlan(null);
+        load();
+      }
+    } catch (e) { show(apiErrorMessage(e, 'Could not change plan'), 'error'); }
     finally { setBusy(false); }
+  };
+
+  const downloadInvoice = async (inv) => {
+    try {
+      const res = await client.get(`/billing/invoices/${inv._id}/pdf`, { responseType: 'blob' });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `EntryMate-${inv.invoiceNumber || inv._id}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) { show(apiErrorMessage(e, 'Could not download invoice'), 'error'); }
   };
 
   if (!data) return <Spinner label="Loading your subscription…" />;
@@ -471,6 +529,12 @@ export function SubscriptionPage() {
             <div className="rounded-xl bg-zinc-50 p-3.5"><p className="text-[11px] font-semibold uppercase text-zinc-500">Payment</p><p className="font-bold text-zinc-900 mt-0.5 capitalize">{sub?.paymentStatus}</p></div>
           </div>
           {data.expired && <p className="mt-3 rounded-md bg-red-50 border border-red-200 px-4 py-3 text-[13px] font-medium text-[#991B1B]">Subscription expired — renew to keep operating gates active.</p>}
+          {!data.plan?.isCustom && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button variant="secondary" loading={busy} onClick={() => setConfirmPlan({ plan: data.plan, cycle: 'monthly', action: 'renew' })}>Renew Monthly</Button>
+              <Button variant="dark" loading={busy} onClick={() => setConfirmPlan({ plan: data.plan, cycle: 'annual', action: 'renew' })}>Renew Annual</Button>
+            </div>
+          )}
           <div className="mt-6 space-y-4">
             {[
               ['Gates', data.usage.activeGates, data.limits.gates],
@@ -489,9 +553,20 @@ export function SubscriptionPage() {
           <h3 className="font-bold text-zinc-900">Billing history</h3>
           <div className="mt-3 space-y-2.5">
             {(data.invoices || []).length ? data.invoices.map((inv) => (
-              <div key={inv._id} className="flex items-center justify-between rounded-xl bg-zinc-50 px-3.5 py-2.5 text-sm">
-                <span><b>{IN_RUPEE(inv.amount)}</b><span className="block text-xs text-zinc-500">{fmtDateTime(inv.createdAt)}</span></span>
-                <Badge status={inv.status === 'paid' ? 'approved' : inv.status === 'pending' ? 'pending_approval' : 'rejected'}>{inv.status}</Badge>
+              <div key={inv._id} className="flex items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3.5 py-2.5 text-sm">
+                <span>
+                  <b>{IN_RUPEE(inv.totalAmount || inv.amount)}</b>
+                  {inv.invoiceNumber && <span className="ml-1.5 font-mono text-[11px] text-zinc-500">{inv.invoiceNumber}</span>}
+                  <span className="block text-xs text-zinc-500">{fmtDateTime(inv.createdAt)}</span>
+                </span>
+                <span className="flex items-center gap-2">
+                  {inv.status === 'paid' && (
+                    <Button variant="secondary" className="px-2.5 py-1.5 text-xs" onClick={() => downloadInvoice(inv)}>
+                      <Download className="h-3.5 w-3.5" /> PDF
+                    </Button>
+                  )}
+                  <Badge status={inv.status === 'paid' ? 'approved' : inv.status === 'pending' ? 'pending_approval' : 'rejected'}>{inv.status}</Badge>
+                </span>
               </div>
             )) : <p className="text-sm text-zinc-500">No invoices yet.</p>}
           </div>
@@ -522,10 +597,10 @@ export function SubscriptionPage() {
         })}
       </div>
       <ConfirmModal
-        open={!!confirmPlan} onClose={() => setConfirmPlan(null)} loading={busy} onConfirm={() => confirmPlan && change(confirmPlan.plan, confirmPlan.cycle)}
-        title={`Switch to ${confirmPlan?.plan.planName}?`}
-        message={`Billing: ${confirmPlan?.cycle} · ${confirmPlan?.cycle === 'annual' ? IN_RUPEE(confirmPlan?.plan.annualPrice) : IN_RUPEE(confirmPlan?.plan.monthlyPrice)}. New limits: ${confirmPlan?.plan.gateLimit} gate(s), ${confirmPlan?.plan.staffLimit} staff. In production this is confirmed via Razorpay payment verification before activation.`}
-        confirmLabel="Switch plan"
+        open={!!confirmPlan} onClose={() => setConfirmPlan(null)} loading={busy} onConfirm={() => confirmPlan && change(confirmPlan.plan, confirmPlan.cycle, confirmPlan.action || 'change_plan')}
+        title={confirmPlan?.action === 'renew' ? `Renew ${confirmPlan?.plan.planName} (${confirmPlan?.cycle})?` : `Switch to ${confirmPlan?.plan.planName}?`}
+        message={`Billing: ${confirmPlan?.cycle} · ${confirmPlan?.cycle === 'annual' ? IN_RUPEE(confirmPlan?.plan.annualPrice) : IN_RUPEE(confirmPlan?.plan.monthlyPrice)} + GST. New limits: ${confirmPlan?.plan?.gateLimit} gate(s), ${confirmPlan?.plan?.staffLimit} staff. ${data.cashfreeEnabled ? 'You will be taken to Cashfree secure checkout; your plan activates after payment verification.' : 'In development without Cashfree keys, the plan updates immediately.'}`}
+        confirmLabel={confirmPlan?.action === 'renew' ? 'Renew plan' : 'Switch plan'}
       />
       <Toast toast={toast} />
     </div>
@@ -544,7 +619,7 @@ export function CompanySettingsPage() {
   useEffect(() => {
     if (company) setForm({
       companyName: company.companyName || '', phone: company.phone || '', email: company.email || '',
-      address: company.address || '', city: company.city || '', state: company.state || '', postalCode: company.postalCode || '', timezone: company.timezone || 'Asia/Kolkata',
+      address: company.address || '', city: company.city || '', state: company.state || '', postalCode: company.postalCode || '', gstin: company.gstin || '', timezone: company.timezone || 'Asia/Kolkata',
       settings: { passValidityHours: 12, otpExpiryMinutes: 30, strictGateOnly: true, allowAlternateGates: false, supervisorCanAuthorizeAlternate: false, walkInAutoApprove: false, employeesCanInvite: true, dataRetentionDays: 365, ...(company.settings || {}) },
     });
   }, [company]);
@@ -591,6 +666,7 @@ export function CompanySettingsPage() {
               <Field label="State"><Input value={form.state} onChange={set('state')} /></Field>
               <Field label="Postal code"><Input value={form.postalCode} onChange={set('postalCode')} /></Field>
             </div>
+            <Field label="GSTIN (optional)" hint="Printed on your GST tax invoices"><Input value={form.gstin} onChange={set('gstin')} placeholder="e.g. 24ABCDE1234F1Z5" /></Field>
           </div>
         </Card>
 

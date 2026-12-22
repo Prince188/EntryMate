@@ -10,6 +10,7 @@ const companySchema = new mongoose.Schema(
     city: { type: String, default: '' },
     state: { type: String, default: '' },
     postalCode: { type: String, default: '' },
+    gstin: { type: String, uppercase: true, trim: true, default: '' },
     country: { type: String, default: 'India' },
     logo: { type: String, default: '' },
     status: { type: String, enum: ['active', 'suspended'], default: 'active' },

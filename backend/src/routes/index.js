@@ -9,6 +9,7 @@ const visitor = require('../controllers/visitorController');
 const gate = require('../controllers/gateController');
 const reports = require('../controllers/reportController');
 const renewals = require('../controllers/renewalController');
+const billing = require('../controllers/billingController');
 const { requireAuth, requireRole, requireCompany } = require('../middleware/auth');
 const { ApiError } = require('../utils/helpers');
 
@@ -90,6 +91,12 @@ router.get('/companies/renewal-requests', ...companyAdmin, renewals.myRequests);
 router.post('/companies/renewal-requests', ...companyAdmin, renewals.requestRenewal);
 router.post('/companies/subscription/change-plan', ...companyAdmin, company.changePlan);
 router.get('/companies/audit-logs', ...companyAdmin, company.companyAuditLogs);
+
+// ---------- Billing / Cashfree payments ----------
+router.post('/billing/checkout-order', ...companyAdmin, billing.createCheckoutOrder);
+router.post('/billing/verify-order', ...companyAdmin, billing.verifyOrder);
+router.get('/billing/invoices/:id/pdf', requireAuth, requireRole('company_admin', 'super_admin'), billing.downloadInvoicePdf);
+router.post('/webhooks/cashfree', billing.cashfreeWebhook);
 
 // Office / Location (1 office per company)
 router.post('/locations', ...companyAdmin, company.createLocation);
