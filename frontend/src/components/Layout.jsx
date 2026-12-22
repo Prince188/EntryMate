@@ -1,0 +1,415 @@
+import React, { useState } from 'react';
+import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
+import {
+  LayoutDashboard, Users, MapPin, DoorOpen, ShieldCheck, ClipboardList, Link2, CheckCircle2,
+  FileText, CreditCard, Settings, Menu, X, LogOut, Building2, UserRound, History,
+  ScanLine, UserPlus, Eye, ScrollText, Wallet, ChevronDown,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import BrandLogo from './BrandLogo';
+import './workspace-theme.css';
+
+export function Logo({ light }) {
+  return <BrandLogo surface={light ? 'dark' : 'light'} />;
+}
+
+const ROLE_LABELS = {
+  super_admin: 'Super Admin',
+  company_admin: 'Company Admin',
+  hr_manager: 'HR / Manager',
+  employee: 'Employee',
+  security_supervisor: 'Security Supervisor',
+  security_guard: 'Security Guard',
+};
+
+function NavItem({ to, icon: Icon, label, end }) {
+  return (
+    <NavLink
+      to={to}
+      end={end}
+      className={({ isActive }) =>
+        `workspace-nav-item flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] font-medium transition-colors duration-150 ${
+          isActive
+            ? 'workspace-nav-active bg-[#111111] text-white'
+            : 'text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#111111]'
+        }`
+      }
+    >
+      <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+      <span className="truncate">{label}</span>
+    </NavLink>
+  );
+}
+
+export function AppLayout({ variant }) {
+  const { user, company, logout } = useAuth();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  const isSuper = variant === 'super';
+  const isGuard = variant === 'guard';
+
+  const superNav = [
+    { to: '/super', icon: LayoutDashboard, label: 'Dashboard', end: true },
+    { to: '/super/companies', icon: Building2, label: 'Companies' },
+    { to: '/super/plans', icon: CreditCard, label: 'Plans & Pricing' },
+    { to: '/super/subscriptions', icon: ScrollText, label: 'Subscriptions' },
+    { to: '/super/locations', icon: MapPin, label: 'Offices' },
+    { to: '/super/transactions', icon: Wallet, label: 'Transactions' },
+    { to: '/super/audit', icon: ClipboardList, label: 'Audit Logs' },
+    { to: '/super/settings', icon: Settings, label: 'Settings' },
+  ];
+
+  const guardNav = [
+    { to: '/guard', icon: LayoutDashboard, label: 'Dashboard', end: true },
+    { to: '/guard/verify', icon: ScanLine, label: 'Verify Visitor' },
+    { to: '/guard/expected', icon: Eye, label: 'Expected Visitors' },
+    { to: '/guard/inside', icon: Users, label: 'Currently Inside' },
+    { to: '/guard/history', icon: History, label: 'Visitor History' },
+    { to: '/guard/walk-in', icon: UserPlus, label: 'Walk-in Registration' },
+    { to: '/guard/profile', icon: UserRound, label: 'Profile' },
+  ];
+
+  const visibleNav = isSuper ? superNav : guardNav;
+
+  const activeItem =
+    visibleNav.find((item) => (item.end ? pathname === item.to : pathname.startsWith(item.to))) ||
+    visibleNav[0];
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login');
+  };
+
+  if (!isSuper && !isGuard) {
+    const atHome = pathname === '/app';
+    return (
+      <div className="company-workspace min-h-screen">
+        <header className="company-hub-header">
+          <div className="company-hub-header-inner">
+            <div className="company-hub-brand">
+              <Logo />
+              <span className="company-hub-company">{company?.companyName || 'Company workspace'}</span>
+            </div>
+            <div className="company-hub-account">
+              <span className="company-hub-user">{user?.fullName} · {ROLE_LABELS[user?.role] || user?.role}</span>
+              <button type="button" onClick={handleLogout} className="company-hub-logout">
+                <LogOut className="h-4 w-4" /> Log out
+              </button>
+            </div>
+          </div>
+        </header>
+        <main className="company-hub-main">
+          {!atHome && (
+            <Link to="/app" className="company-hub-back">
+              <span aria-hidden="true">←</span> Back to dashboard
+            </Link>
+          )}
+          <Outlet />
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`min-h-screen bg-[#F5F5F7] lg:flex ${!isSuper && !isGuard ? 'company-workspace' : ''}`}>
+      {/* Mobile top bar */}
+      <header className="workspace-mobile-bar lg:hidden sticky top-0 z-40 flex h-14 items-center justify-between border-b border-[#E5E5E7] bg-white px-4">
+        <Logo />
+        <button
+          onClick={() => setMobileOpen(true)}
+          className="rounded-md p-1.5 text-[#111111] hover:bg-[#F5F5F7]"
+          aria-label="Open menu"
+        >
+          <Menu className="h-5 w-5" />
+        </button>
+      </header>
+
+      {/* Sidebar */}
+      <aside
+        className={`workspace-sidebar fixed inset-y-0 left-0 z-50 w-64 transform bg-white border-r border-[#E5E5E7] flex flex-col transition-transform duration-150 lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen lg:shrink-0 ${
+          mobileOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="flex h-14 items-center justify-between px-5 border-b border-[#E5E5E7]">
+          <Logo />
+          <button
+            onClick={() => setMobileOpen(false)}
+            className="lg:hidden rounded-md p-1 text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#111111]"
+            aria-label="Close menu"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {company && !isSuper && (
+          <div className="px-5 py-3.5 border-b border-[#E5E5E7]">
+            <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-[#6E6E73]">
+              Workspace
+            </p>
+            <p className="mt-0.5 truncate text-[13px] font-semibold text-[#111111]">
+              {company.companyName}
+            </p>
+            <p className="text-[11px] font-mono text-[#6E6E73]">
+              {company.companyCode} · {company.city || 'India'}
+            </p>
+          </div>
+        )}
+
+        {isSuper && (
+          <div className="px-5 py-3.5 border-b border-[#E5E5E7]">
+            <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-[#6E6E73]">
+              Platform
+            </p>
+            <p className="mt-0.5 text-[13px] font-semibold text-[#111111]">
+              EntryMate Super Admin
+            </p>
+          </div>
+        )}
+
+        <nav
+          className="flex-1 overflow-y-auto px-3 py-4 space-y-0.5"
+          onClick={() => setMobileOpen(false)}
+        >
+          {visibleNav.map((item) => <NavItem key={item.to + item.label} {...item} />)}
+        </nav>
+
+        <div className="border-t border-[#E5E5E7] p-3 relative">
+          <button
+            onClick={() => setProfileOpen((v) => !v)}
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 hover:bg-[#F5F5F7] text-left transition-colors"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#111111] text-[11px] font-medium text-white">
+              {(user?.fullName || 'U')
+                .split(' ')
+                .map((w) => w[0])
+                .slice(0, 2)
+                .join('')
+                .toUpperCase()}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-medium text-[#111111]">
+                {user?.fullName}
+              </span>
+              <span className="block truncate text-[11px] text-[#6E6E73]">
+                {ROLE_LABELS[user?.role] || user?.role}
+              </span>
+            </span>
+            <ChevronDown className="h-3.5 w-3.5 text-[#6E6E73]" />
+          </button>
+
+          {profileOpen && (
+            <div className="absolute bottom-full left-3 right-3 mb-1.5 rounded-md border border-[#E5E5E7] bg-white p-1.5 z-20">
+              <p className="px-2.5 py-2 text-[11px] text-[#6E6E73] border-b border-[#E5E5E7]">
+                Signed in as
+                <br />
+                <span className="font-medium text-[#111111] break-all">{user?.email}</span>
+              </p>
+              <button
+                onClick={handleLogout}
+                className="mt-1 flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium text-[#991B1B] hover:bg-[#F5F5F7] transition-colors"
+              >
+                <LogOut className="h-3.5 w-3.5" /> Log out
+              </button>
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-[#111111]/40 lg:hidden"
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+
+      {/* Main workspace column */}
+      <div className={`flex-1 min-w-0 flex flex-col ${isGuard ? 'pb-16 lg:pb-0' : ''}`}>
+        {/* Minimal desktop top bar */}
+        <header className="workspace-topbar hidden lg:flex h-14 shrink-0 items-center justify-between border-b border-[#E5E5E7] bg-white px-8">
+          <div className="flex items-center gap-2 text-[13px]">
+            <span className="text-[#6E6E73]">
+              {isSuper ? 'Platform' : company?.companyName || 'Workspace'}
+            </span>
+            <span className="workspace-breadcrumb-divider" aria-hidden="true">/</span>
+            <span className="font-medium text-[#111111]">{activeItem?.label || 'Overview'}</span>
+          </div>
+          <div className="workspace-topbar-actions flex items-center gap-4 text-[12px] text-[#6E6E73]">
+            <span className="workspace-role-label">{ROLE_LABELS[user?.role] || user?.role}</span>
+            <button
+              onClick={handleLogout}
+              className="workspace-logout inline-flex items-center gap-1.5 text-[#6E6E73] hover:text-[#111111] transition-colors"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Log out
+            </button>
+          </div>
+        </header>
+
+        <main className="flex-1">
+          <div className="workspace-content mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+            <Outlet />
+          </div>
+        </main>
+      </div>
+
+      {/* Guard mobile bottom nav */}
+      {isGuard && (
+        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#E5E5E7] bg-white px-2 py-1.5 grid grid-cols-5">
+          {[
+            { to: '/guard', icon: LayoutDashboard, label: 'Home', end: true },
+            { to: '/guard/verify', icon: ScanLine, label: 'Verify' },
+            { to: '/guard/expected', icon: Eye, label: 'Expected' },
+            { to: '/guard/inside', icon: Users, label: 'Inside' },
+            { to: '/guard/walk-in', icon: UserPlus, label: 'Walk-in' },
+          ].map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className={({ isActive }) =>
+                `flex flex-col items-center gap-0.5 rounded-md py-1.5 text-[11px] font-medium transition-colors ${
+                  isActive ? 'text-[#111111] bg-[#F5F5F7]' : 'text-[#6E6E73]'
+                }`
+              }
+            >
+              <item.icon className="h-4 w-4" strokeWidth={1.75} />
+              {item.label}
+            </NavLink>
+          ))}
+        </nav>
+      )}
+    </div>
+  );
+}
+
+const PUBLIC_LINKS = [
+  { to: '/', label: 'Home' },
+  { to: '/features', label: 'Features' },
+  { to: '/how-it-works', label: 'How it works' },
+  { to: '/pricing', label: 'Pricing' },
+  { to: '/about', label: 'About' },
+];
+
+export function PublicHeader() {
+  const [open, setOpen] = useState(false);
+  const { pathname } = useLocation();
+
+  return (
+    <>
+      <header className="sticky top-0 z-40 border-b border-[#E5E5E7] bg-white">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 sm:px-8">
+          <Logo />
+          <nav className="hidden items-center gap-8 text-[13px] md:flex">
+            {PUBLIC_LINKS.map((l) => (
+              <Link
+                key={l.to}
+                to={l.to}
+                className={`transition-colors ${
+                  pathname === l.to ? 'font-medium text-[#111111]' : 'text-[#6E6E73] hover:text-[#111111]'
+                }`}
+              >
+                {l.label}
+              </Link>
+            ))}
+          </nav>
+          <div className="hidden items-center gap-5 md:flex">
+            <Link
+              to="/pricing"
+              className="text-[13px] font-medium text-[#6E6E73] transition-colors hover:text-[#111111]"
+            >
+              Pricing
+            </Link>
+            <Link
+              to="/login"
+              className="rounded-md bg-[#111111] px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-[#2C2C2E]"
+            >
+              Log in
+            </Link>
+          </div>
+          <button
+            onClick={() => setOpen(true)}
+            className="-mr-2 rounded-md p-2 text-[#111111] hover:bg-[#F5F5F7] md:hidden"
+            aria-label="Open menu"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+        </div>
+      </header>
+
+      {open && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-white text-[#111111] md:hidden">
+          <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#E5E5E7] px-5">
+            <Logo />
+            <button
+              onClick={() => setOpen(false)}
+              className="-mr-2 rounded-md p-2 hover:bg-[#F5F5F7]"
+              aria-label="Close menu"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          <nav className="flex-1 overflow-y-auto px-5 py-4">
+            {PUBLIC_LINKS.map((l) => (
+              <Link
+                key={l.to}
+                to={l.to}
+                onClick={() => setOpen(false)}
+                className={`block border-b border-[#E5E5E7] py-4 text-[16px] font-medium ${
+                  pathname === l.to ? 'text-[#111111]' : 'text-[#6E6E73]'
+                }`}
+              >
+                {l.label}
+              </Link>
+            ))}
+            <div className="mt-6 grid gap-2.5">
+              <Link
+                to="/login"
+                onClick={() => setOpen(false)}
+                className="rounded-md bg-[#111111] px-5 py-3 text-center text-[13px] font-medium text-white"
+              >
+                Log in
+              </Link>
+            </div>
+          </nav>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function ProtectedRoute({ children, roles, fallback = '/login' }) {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-[13px] text-[#6E6E73]">
+        Loading EntryMate…
+      </div>
+    );
+  }
+  if (!user) return <NavigateTo to={fallback} />;
+  if (roles && !roles.includes(user.role)) {
+    const dest =
+      user.role === 'super_admin'
+        ? '/super'
+        : ['security_guard', 'security_supervisor'].includes(user.role)
+        ? '/guard'
+        : '/app';
+    return <NavigateTo to={dest} />;
+  }
+  return children;
+}
+
+function NavigateTo({ to }) {
+  React.useEffect(() => {
+    window.location.href = to;
+  }, [to]);
+  return (
+    <div className="flex min-h-screen items-center justify-center text-[13px] text-[#6E6E73]">
+      Redirecting…
+    </div>
+  );
+}
+
+export { ROLE_LABELS };

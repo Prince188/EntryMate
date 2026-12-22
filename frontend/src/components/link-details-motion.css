@@ -1,0 +1,51 @@
+.submission-accordion {
+  border: 1px solid #e4e4e7;
+  border-radius: 10px;
+  padding: 0 12px;
+  background: white;
+}
+.submission-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  text-align: left;
+  border-radius: 6px;
+}
+.submission-toggle:focus-visible {
+  outline: 2px solid #086b75;
+  outline-offset: 3px;
+}
+.submission-chevron {
+  flex-shrink: 0;
+  color: #526873;
+  transition: transform 260ms ease;
+}
+.submission-toggle[aria-expanded="true"] .submission-chevron {
+  transform: rotate(180deg);
+}
+.submission-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 280ms ease, opacity 220ms ease;
+}
+.submission-expand[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.submission-expand-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.submission-fields {
+  margin-top: 8px;
+  padding-bottom: 14px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .submission-expand,
+  .submission-chevron {
+    transition: none;
+  }
+}

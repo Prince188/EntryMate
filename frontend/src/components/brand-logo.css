@@ -1,0 +1,11 @@
+.brand-logo { display: inline-flex; align-items: center; flex-shrink: 0; line-height: 1; }
+.brand-logo img { display: block; width: 100%; height: auto; object-fit: contain; }
+.brand-logo--wordmark { width: 164px; }
+.brand-logo--lockup { width: 220px; }
+.brand-logo--mark { width: 40px; }
+.brand-logo:focus-visible { outline: 2px solid #086d77; outline-offset: 5px; border-radius: 3px; }
+.home-header .brand-logo { transition: width .55s cubic-bezier(.22, 1, .36, 1); }
+.home-header.is-compact .brand-logo--wordmark { width: 150px; }
+@media (prefers-reduced-motion: reduce) {
+  .home-header .brand-logo { transition: none; }
+}

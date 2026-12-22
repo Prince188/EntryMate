@@ -1,0 +1,421 @@
+const { z } = require('zod');
+const Company = require('../models/Company');
+const User = require('../models/User');
+const { Location, Gate, GATE_TYPES } = require('../models/LocationGate');
+const { VisitorInvitation, VisitorLog } = require('../models/Visitor');
+const { SubscriptionPlan, Invoice } = require('../models/Subscription');
+const { AuditLog } = require('../models/AuditNotification');
+const { ApiError, asyncHandler, audit, paginate, sendList, startOfDay, endOfDay, randomToken, sha256 } = require('../utils/helpers');
+const { usageSummary, assertCanActivateLocation, assertCanActivateGate, assertCanAddUser, applyPlan } = require('../services/subscriptionService');
+const { sendEmail } = require('../services/notificationService');
+const { publicUser } = require('./authController');
+
+/**
+ * Ensures the company's single office Location document exists and returns it.
+ * Used across gates, invitations, and registration links so clients never need
+ * to manually create or switch offices.
+ */
+async function getCompanyOffice(companyId) {
+  let office = await Location.findOne({ companyId, activationStatus: 'active' }).sort({ createdAt: 1 });
+  if (!office) office = await Location.findOne({ companyId }).sort({ createdAt: 1 });
+  if (!office) {
+    const company = await Company.findById(companyId);
+    if (!company) throw new ApiError(404, 'Company not found');
+    office = await Location.create({
+      companyId: company._id,
+      locationId: `LOC-${company.companyCode}-001`,
+      locationName: company.companyName,
+      address: company.address || '',
+      city: company.city || '',
+      state: company.state || '',
+      postalCode: company.postalCode || '',
+      country: company.country || 'India',
+      contactEmail: company.email || '',
+      contactPhone: company.phone || '',
+      activationStatus: 'active',
+      verificationStatus: 'verified',
+    });
+  }
+  return office;
+}
+
+const getMyCompany = asyncHandler(async (req, res) => {
+  const company = await Company.findById(req.companyId);
+  if (!company) throw new ApiError(404, 'Company not found');
+  const [usage, office] = await Promise.all([usageSummary(req.companyId), getCompanyOffice(req.companyId)]);
+  res.json({ success: true, data: { company, office, ...usage } });
+});
+
+const updateMyCompany = asyncHandler(async (req, res) => {
+  const data = z.object({
+    companyName: z.string().min(2).optional(), phone: z.string().optional(), email: z.string().email().optional(),
+    address: z.string().optional(), city: z.string().optional(), state: z.string().optional(), postalCode: z.string().optional(),
+    logo: z.string().optional(), timezone: z.string().optional(),
+    settings: z.object({
+      passValidityHours: z.number().min(1).max(720).optional(),
+      otpExpiryMinutes: z.number().min(1).max(1440).optional(),
+      strictGateOnly: z.boolean().optional(), allowAlternateGates: z.boolean().optional(),
+      supervisorCanAuthorizeAlternate: z.boolean().optional(), walkInAutoApprove: z.boolean().optional(),
+      employeesCanInvite: z.boolean().optional(), dataRetentionDays: z.number().min(30).optional(),
+    }).optional(),
+  }).parse(req.body);
+  const company = await Company.findByIdAndUpdate(req.companyId, data, { new: true, runValidators: true });
+  // Keep the company's single office synced with company profile edits
+  const officePatch = {};
+  if (data.companyName !== undefined) officePatch.locationName = data.companyName;
+  if (data.email !== undefined) officePatch.contactEmail = data.email;
+  if (data.phone !== undefined) officePatch.contactPhone = data.phone;
+  if (data.address !== undefined) officePatch.address = data.address;
+  if (data.city !== undefined) officePatch.city = data.city;
+  if (data.state !== undefined) officePatch.state = data.state;
+  if (data.postalCode !== undefined) officePatch.postalCode = data.postalCode;
+  if (Object.keys(officePatch).length) {
+    await Location.findOneAndUpdate({ companyId: req.companyId }, officePatch);
+  }
+  await audit(req, 'company.updated', 'Company', company._id, Object.keys(data));
+  res.json({ success: true, data: company });
+});
+
+const companyDashboard = asyncHandler(async (req, res) => {
+  const today = startOfDay(); const eod = endOfDay();
+  const base = { companyId: req.companyId };
+  if (req.query.date) { const d = new Date(req.query.date); today.setTime(startOfDay(d).getTime()); eod.setTime(endOfDay(d).getTime()); }
+  const match = { ...base, visitDate: { $gte: today, $lte: eod } };
+  if (req.query.locationId) match.locationId = req.query.locationId;
+  if (req.query.gateId) match.gateId = req.query.gateId;
+  if (req.query.status) match.approvalStatus = req.query.status;
+  if (req.query.department) match.department = req.query.department;
+
+  const [todayTotal, expected, inside, checkedOut, pending, activeLocations, activeGates, recent, locations, gates] = await Promise.all([
+    VisitorInvitation.countDocuments(match),
+    VisitorInvitation.countDocuments({ ...match, approvalStatus: 'approved' }),
+    VisitorLog.countDocuments({ companyId: req.companyId, status: 'inside' }),
+    VisitorInvitation.countDocuments({ ...base, approvalStatus: 'checked_out', visitDate: { $gte: today, $lte: eod } }),
+    VisitorInvitation.countDocuments({ companyId: req.companyId, approvalStatus: 'pending_approval' }),
+    Location.countDocuments({ companyId: req.companyId, activationStatus: 'active' }),
+    Gate.countDocuments({ companyId: req.companyId, status: 'active' }),
+    VisitorInvitation.find(base).sort({ createdAt: -1 }).limit(8)
+      .populate('visitorId').populate('hostUserId', 'fullName').populate('locationId', 'locationName').populate('gateId', 'gateName').lean(),
+    Location.find({ companyId: req.companyId }).lean(),
+    Gate.find({ companyId: req.companyId }).lean(),
+  ]);
+  res.json({
+    success: true, data: {
+      visitorsToday: todayTotal, expectedVisitors: expected, currentlyInside: inside,
+      checkedOutToday: checkedOut, pendingApprovals: pending,
+      activeLocations, activeGates, recentActivity: recent, locations, gates,
+    },
+  });
+});
+
+// ---------- Office / Location (1 office per company) ----------
+const locationBody = z.object({
+  locationName: z.string().min(2), address: z.string().optional().default(''),
+  city: z.string().optional().default(''), state: z.string().optional().default(''), postalCode: z.string().optional().default(''),
+  country: z.string().optional().default('India'), contactPerson: z.string().optional().default(''),
+  contactEmail: z.string().optional().default(''), contactPhone: z.string().optional().default(''),
+  description: z.string().optional().default(''),
+});
+
+const createLocation = asyncHandler(async (req, res) => {
+  const existingCount = await Location.countDocuments({ companyId: req.companyId });
+  if (existingCount >= 1) {
+    throw new ApiError(403, 'Each company supports 1 office only. Edit your office profile in Settings and add multiple gates under Gates.', 'SINGLE_OFFICE_ONLY');
+  }
+  const data = locationBody.parse(req.body);
+  const company = await Company.findById(req.companyId);
+  const locationId = `LOC-${company.companyCode}-001`;
+  const loc = await Location.create({
+    ...data, companyId: req.companyId, locationId,
+    activationStatus: 'active', verificationStatus: 'verified',
+  });
+  await audit(req, 'location.created', 'Location', loc._id, { locationId });
+  res.status(201).json({ success: true, data: loc });
+});
+
+const listLocations = asyncHandler(async (req, res) => {
+  const q = { companyId: req.companyId };
+  if (req.query.status) q.activationStatus = req.query.status;
+  const total = await Location.countDocuments(q);
+  const { page, limit, skip, totalPages } = paginate(req, total);
+  const locs = await Location.find(q).sort({ createdAt: 1 }).skip(skip).limit(limit).lean();
+  const data = await Promise.all(locs.map(async (l) => ({
+    ...l,
+    gateCount: await Gate.countDocuments({ locationId: l._id }),
+    activeGateCount: await Gate.countDocuments({ locationId: l._id, status: 'active' }),
+    visitorsToday: await VisitorInvitation.countDocuments({ locationId: l._id, visitDate: { $gte: startOfDay(), $lte: endOfDay() } }),
+  })));
+  sendList(res, data, { page, limit, total, totalPages });
+});
+
+async function findOwnLocation(req, id) {
+  const loc = await Location.findOne({ _id: id, companyId: req.companyId });
+  if (!loc) throw new ApiError(404, 'Office not found');
+  return loc;
+}
+
+const getLocation = asyncHandler(async (req, res) => {
+  const loc = await findOwnLocation(req, req.params.id);
+  const gates = await Gate.find({ locationId: loc._id }).lean();
+  res.json({ success: true, data: { ...loc.toObject(), gates } });
+});
+
+const updateLocation = asyncHandler(async (req, res) => {
+  const loc = await findOwnLocation(req, req.params.id);
+  const data = locationBody.partial().parse(req.body);
+  Object.assign(loc, data);
+  await loc.save();
+  await audit(req, 'location.updated', 'Location', loc._id);
+  res.json({ success: true, data: loc });
+});
+
+const activateLocation = asyncHandler(async (req, res) => {
+  const loc = await findOwnLocation(req, req.params.id);
+  if (loc.activationStatus !== 'active') await assertCanActivateLocation(req.companyId);
+  loc.activationStatus = 'active';
+  loc.verificationStatus = 'verified';
+  await loc.save();
+  await audit(req, 'location.activated', 'Location', loc._id, { locationId: loc.locationId });
+  res.json({ success: true, data: loc });
+});
+
+const deactivateLocation = asyncHandler(async (req, res) => {
+  const loc = await findOwnLocation(req, req.params.id);
+  loc.activationStatus = 'inactive';
+  await loc.save();
+  await audit(req, 'location.deactivated', 'Location', loc._id);
+  res.json({ success: true, data: loc });
+});
+
+// ---------- Gates (multi-gate inside the 1 office) ----------
+const gateBody = z.object({
+  gateName: z.string().min(2), gateType: z.enum(GATE_TYPES).optional().default('Main Entrance'),
+  locationId: z.string().optional(), description: z.string().optional().default(''), contactInfo: z.string().optional().default(''),
+});
+
+const createGate = asyncHandler(async (req, res) => {
+  const data = gateBody.parse(req.body);
+  const loc = data.locationId ? await findOwnLocation(req, data.locationId) : await getCompanyOffice(req.companyId);
+  const company = await Company.findById(req.companyId);
+  const existingGates = await Gate.find({ companyId: req.companyId }, 'gateId').lean();
+  const usedGateIds = new Set(existingGates.map((g) => g.gateId));
+  let n = existingGates.length + 1;
+  while (usedGateIds.has(`GATE-${company.companyCode}-${String(n).padStart(3, '0')}`)) n++;
+  const gateId = `GATE-${company.companyCode}-${String(n).padStart(3, '0')}`;
+  const gate = await Gate.create({ ...data, locationId: loc._id, companyId: req.companyId, gateId, status: 'inactive' });
+  await audit(req, 'gate.created', 'Gate', gate._id, { gateId, locationId: loc._id });
+  res.status(201).json({ success: true, data: gate });
+});
+
+async function findOwnGate(req, id, populateLoc = false) {
+  let q = Gate.findOne({ _id: id, companyId: req.companyId });
+  if (populateLoc) q = q.populate('locationId');
+  const gate = await q;
+  if (!gate) throw new ApiError(404, 'Gate not found');
+  return gate;
+}
+
+const listGates = asyncHandler(async (req, res) => {
+  const q = { companyId: req.companyId };
+  if (req.query.locationId) q.locationId = req.query.locationId;
+  if (req.query.status) q.status = req.query.status;
+  const total = await Gate.countDocuments(q);
+  const { page, limit, skip, totalPages } = paginate(req, total);
+  const gates = await Gate.find(q).sort({ createdAt: -1 }).skip(skip).limit(limit)
+    .populate('locationId', 'locationName locationId activationStatus')
+    .populate('assignedGuards', 'fullName email phone role')
+    .populate('assignedSupervisor', 'fullName email').lean();
+  sendList(res, gates, { page, limit, total, totalPages });
+});
+
+const getGate = asyncHandler(async (req, res) => {
+  const gate = await Gate.findOne({ _id: req.params.id, companyId: req.companyId })
+    .populate('locationId').populate('assignedGuards', 'fullName email phone role').lean();
+  if (!gate) throw new ApiError(404, 'Gate not found');
+  res.json({ success: true, data: gate });
+});
+
+const updateGate = asyncHandler(async (req, res) => {
+  const gate = await findOwnGate(req, req.params.id);
+  const data = gateBody.partial().parse(req.body);
+  if (data.locationId) await findOwnLocation(req, data.locationId);
+  Object.assign(gate, data);
+  await gate.save();
+  await audit(req, 'gate.updated', 'Gate', gate._id);
+  res.json({ success: true, data: gate });
+});
+
+const setGateStatus = asyncHandler(async (req, res) => {
+  const { status, assignedSupervisor } = z.object({
+    status: z.enum(['active', 'inactive']).optional(),
+    assignedSupervisor: z.string().nullable().optional(),
+  }).parse(req.body);
+  const gate = await findOwnGate(req, req.params.id);
+  if (status === 'active' && gate.status !== 'active') {
+    const loc = await Location.findById(gate.locationId);
+    if (!loc || loc.activationStatus !== 'active') throw new ApiError(400, 'Cannot activate a gate under an inactive office. Activate the office first.', 'LOCATION_INACTIVE');
+    await assertCanActivateGate(req.companyId);
+  }
+  if (status) gate.status = status;
+  if (assignedSupervisor !== undefined) gate.assignedSupervisor = assignedSupervisor || null;
+  await gate.save();
+  await audit(req, 'gate.status', 'Gate', gate._id, { status });
+  res.json({ success: true, data: gate });
+});
+
+// ---------- Users / employees / security team ----------
+const userCreateSchema = z.object({
+  fullName: z.string().min(2), email: z.string().email(), phone: z.string().optional().default(''),
+  password: z.string().min(8).optional(), role: z.enum(['company_admin', 'hr_manager', 'employee', 'security_supervisor', 'security_guard']),
+  employeeId: z.string().optional().default(''), department: z.string().optional().default(''),
+  designation: z.string().optional().default(''),
+  assignedLocations: z.array(z.string()).optional().default([]),
+  assignedGates: z.array(z.string()).optional().default([]),
+  canInviteVisitors: z.boolean().optional(),
+});
+
+const createUser = asyncHandler(async (req, res) => {
+  const data = userCreateSchema.parse(req.body);
+  if (data.assignedLocations?.length) {
+    const n = await Location.countDocuments({ _id: { $in: data.assignedLocations }, companyId: req.companyId });
+    if (n !== data.assignedLocations.length) throw new ApiError(400, 'One or more assigned locations do not belong to your company', 'TENANT_MISMATCH');
+  } else {
+    const office = await getCompanyOffice(req.companyId);
+    data.assignedLocations = [office._id.toString()];
+  }
+  if (data.assignedGates?.length) {
+    const n = await Gate.countDocuments({ _id: { $in: data.assignedGates }, companyId: req.companyId });
+    if (n !== data.assignedGates.length) throw new ApiError(400, 'One or more assigned gates do not belong to your company', 'TENANT_MISMATCH');
+  }
+  const email = data.email.toLowerCase();
+  const existing = await User.findOne({ email }).select('_id').lean();
+  if (existing) throw new ApiError(409, 'A user with this email already exists', 'DUPLICATE');
+  await assertCanAddUser(req.companyId, data.role);
+
+  const hasPassword = Boolean(data.password);
+  const rawActivationToken = hasPassword ? null : randomToken(32);
+  const user = await User.create({
+    ...data,
+    email,
+    companyId: req.companyId,
+    passwordHash: hasPassword ? await User.hashPassword(data.password) : null,
+    status: hasPassword ? 'active' : 'invited',
+    emailVerified: hasPassword,
+    activationTokenHash: rawActivationToken ? sha256(rawActivationToken) : null,
+    activationTokenExpires: rawActivationToken ? new Date(Date.now() + 7 * 24 * 3600 * 1000) : null,
+    canInviteVisitors: data.canInviteVisitors ?? (data.role !== 'security_guard' && data.role !== 'security_supervisor'),
+  });
+  if (data.assignedGates?.length && data.role === 'security_guard') {
+    await Gate.updateMany({ _id: { $in: data.assignedGates }, companyId: req.companyId }, { $addToSet: { assignedGuards: user._id } });
+  }
+  await audit(req, 'user.created', 'User', user._id, { role: data.role });
+  const activationUrl = rawActivationToken
+    ? `${process.env.FRONTEND_URL || 'http://localhost:5173'}/reset-password?token=${rawActivationToken}&email=${encodeURIComponent(user.email)}&mode=activate`
+    : null;
+  await sendEmail({
+    companyId: req.companyId, recipient: user.email, type: 'account_invitation',
+    subject: 'Your EntryMate account',
+    body: `Hello ${user.fullName},\n\nAn EntryMate account (${user.role.replace(/_/g, ' ')}) has been created for you at your company.\n${activationUrl ? `Activate your account and set your password using this link (valid 7 days):\n${activationUrl}` : `Log in at ${process.env.FRONTEND_URL || 'http://localhost:5173'}/login with your email (${user.email}).`}\n\n— EntryMate`,
+  });
+  res.status(201).json({ success: true, data: { user: publicUser(user), activationPending: !hasPassword } });
+});
+
+const listUsers = asyncHandler(async (req, res) => {
+  const q = { companyId: req.companyId };
+  if (req.query.role) q.role = req.query.role;
+  if (req.query.department) q.department = req.query.department;
+  if (req.query.status) q.status = req.query.status;
+  if (req.query.search) q.$or = [{ fullName: { $regex: req.query.search, $options: 'i' } }, { email: { $regex: req.query.search, $options: 'i' } }];
+  const total = await User.countDocuments(q);
+  const { page, limit, skip, totalPages } = paginate(req, total);
+  const users = await User.find(q).sort({ createdAt: -1 }).skip(skip).limit(limit)
+    .select('-passwordHash -refreshTokenHash -passwordResetTokenHash -activationTokenHash')
+    .populate('assignedLocations', 'locationName').populate('assignedGates', 'gateName gateId locationId').lean();
+  sendList(res, users, { page, limit, total, totalPages });
+});
+
+const getUser = asyncHandler(async (req, res) => {
+  const user = await User.findOne({ _id: req.params.id, companyId: req.companyId })
+    .select('-passwordHash -refreshTokenHash -passwordResetTokenHash -activationTokenHash')
+    .populate('assignedLocations').populate('assignedGates').lean();
+  if (!user) throw new ApiError(404, 'User not found');
+  const activity = await VisitorInvitation.countDocuments({ companyId: req.companyId, $or: [{ hostUserId: user._id }, { createdBy: user._id }, { approvedBy: user._id }] });
+  res.json({ success: true, data: { ...user, invitationActivityCount: activity } });
+});
+
+const updateUser = asyncHandler(async (req, res) => {
+  const user = await User.findOne({ _id: req.params.id, companyId: req.companyId });
+  if (!user) throw new ApiError(404, 'User not found');
+  const data = z.object({
+    fullName: z.string().min(2).optional(), phone: z.string().optional(), employeeId: z.string().optional(),
+    department: z.string().optional(), designation: z.string().optional(), role: z.enum(['company_admin', 'hr_manager', 'employee', 'security_supervisor', 'security_guard']).optional(),
+    assignedLocations: z.array(z.string()).optional(), assignedGates: z.array(z.string()).optional(),
+    canInviteVisitors: z.boolean().optional(), password: z.string().min(8).optional(),
+  }).parse(req.body);
+  if (data.assignedGates?.length) {
+    const n = await Gate.countDocuments({ _id: { $in: data.assignedGates }, companyId: req.companyId });
+    if (n !== data.assignedGates.length) throw new ApiError(400, 'One or more gates do not belong to your company', 'TENANT_MISMATCH');
+  }
+  if (data.password) { user.passwordHash = await User.hashPassword(data.password); delete data.password; }
+  const prevGates = (user.assignedGates || []).map(String);
+  Object.assign(user, data);
+  if (user.status === 'invited' && user.passwordHash) user.status = 'active';
+  await user.save();
+  await Gate.updateMany({ companyId: req.companyId, _id: { $in: prevGates } }, { $pull: { assignedGuards: user._id } });
+  if (data.assignedGates?.length && ['security_guard', 'security_supervisor'].includes(user.role)) {
+    await Gate.updateMany({ _id: { $in: data.assignedGates }, companyId: req.companyId }, { $addToSet: { assignedGuards: user._id } });
+  }
+  await audit(req, 'user.updated', 'User', user._id);
+  res.json({ success: true, data: publicUser(user) });
+});
+
+const setUserStatus = asyncHandler(async (req, res) => {
+  const { status } = z.object({ status: z.enum(['active', 'suspended', 'invited']) }).parse(req.body);
+  const user = await User.findOne({ _id: req.params.id, companyId: req.companyId });
+  if (!user) throw new ApiError(404, 'User not found');
+  if (user._id.toString() === req.user._id.toString() && status === 'suspended') throw new ApiError(400, 'You cannot suspend your own account');
+  user.status = status;
+  if (status === 'suspended') user.refreshTokenHash = null;
+  await user.save();
+  await audit(req, 'user.status', 'User', user._id, { status });
+  res.json({ success: true, data: publicUser(user) });
+});
+
+// ---------- Subscription (company view) ----------
+const mySubscription = asyncHandler(async (req, res) => {
+  const usage = await usageSummary(req.companyId);
+  const plans = await SubscriptionPlan.find({ isActive: true }).sort({ monthlyPrice: 1 }).lean();
+  const invoices = await Invoice.find({ companyId: req.companyId }).sort({ createdAt: -1 }).limit(20).lean();
+  res.json({ success: true, data: { ...usage, plans, invoices } });
+});
+
+const changePlan = asyncHandler(async (req, res) => {
+  const { planSlug, billingCycle = 'monthly' } = z.object({ planSlug: z.string(), billingCycle: z.enum(['monthly', 'annual']).optional() }).parse(req.body);
+  const plan = await SubscriptionPlan.findOne({ slug: planSlug, isActive: true });
+  if (!plan) throw new ApiError(404, 'Plan not found');
+  const months = billingCycle === 'annual' ? 12 : 1;
+  const amount = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
+  if (process.env.RAZORPAY_KEY_SECRET && process.env.NODE_ENV === 'production') {
+    throw new ApiError(400, 'Payment integration: complete Razorpay checkout first, then the webhook activates the plan.', 'PAYMENT_REQUIRED');
+  }
+  const sub = await applyPlan(req.companyId, plan, { billingCycle, months, paymentStatus: 'paid', subscriptionStatus: 'active', amount });
+  await Invoice.create({ companyId: req.companyId, subscriptionId: sub._id, amount, status: 'paid', paidAt: new Date() });
+  await audit(req, 'subscription.plan_changed', 'Subscription', sub._id, { planSlug, billingCycle });
+  res.json({ success: true, message: `Plan changed to ${plan.planName}`, data: sub });
+});
+
+const companyAuditLogs = asyncHandler(async (req, res) => {
+  const total = await AuditLog.countDocuments({ companyId: req.companyId });
+  const { page, limit, skip, totalPages } = paginate(req, total);
+  const logs = await AuditLog.find({ companyId: req.companyId }).sort({ timestamp: -1 }).skip(skip).limit(limit).populate('userId', 'fullName email role').lean();
+  sendList(res, logs, { page, limit, total, totalPages });
+});
+
+module.exports = {
+  getMyCompany, updateMyCompany, companyDashboard, getCompanyOffice,
+  createLocation, listLocations, getLocation, updateLocation, activateLocation, deactivateLocation,
+  createGate, listGates, getGate, updateGate, setGateStatus,
+  createUser, listUsers, getUser, updateUser, setUserStatus,
+  mySubscription, changePlan, companyAuditLogs,
+  findOwnLocation, findOwnGate,
+};

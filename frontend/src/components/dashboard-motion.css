@@ -1,0 +1,27 @@
+@keyframes role-dashboard-enter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.role-dashboard .dashboard-metrics > div,
+.role-dashboard .dashboard-hub-card,
+.role-dashboard .dashboard-panels > div,
+.role-dashboard .dashboard-panel {
+  animation: role-dashboard-enter 450ms ease-out both;
+}
+
+.role-dashboard .dashboard-metrics > div:nth-child(2),
+.role-dashboard .dashboard-hub-card:nth-child(2) { animation-delay: 45ms; }
+.role-dashboard .dashboard-metrics > div:nth-child(3),
+.role-dashboard .dashboard-hub-card:nth-child(3) { animation-delay: 90ms; }
+.role-dashboard .dashboard-metrics > div:nth-child(4),
+.role-dashboard .dashboard-hub-card:nth-child(4) { animation-delay: 135ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .role-dashboard *,
+  .role-dashboard *::before,
+  .role-dashboard *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

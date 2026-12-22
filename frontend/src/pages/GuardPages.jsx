@@ -1,0 +1,529 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ScanLine, KeyRound, Search, UserCheck, Users, History, LogOut as LogOutIcon, Eye, UserPlus, Camera, CameraOff, CheckCircle2, XCircle, ShieldAlert, Clock, MapPin, DoorOpen, Phone, Building2 } from 'lucide-react';
+import client, { apiErrorMessage } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { Badge, Button, Card, EmptyState, Field, Input, Select, Spinner, StatCard, Textarea, Toast, useToast } from '../components/ui';
+import { fmtDate, fmtDateTime, durationMins } from '../utils/format';
+
+async function fetchAll(url, params = {}) {
+  const { data } = await client.get(url, { params: { limit: 100, ...params } });
+  return data.data || [];
+}
+
+function useGuardGates() {
+  const { user } = useAuth();
+  const [gates, setGates] = useState([]);
+  const [gateId, setGateId] = useState('');
+  const storageKey = `entrymate_gate_${user?._id || 'me'}`;
+  useEffect(() => {
+    if (!user) return;
+    fetchAll('/gates').then((all) => {
+      const assigned = (user.assignedGates || []).map((g) => (typeof g === 'object' ? g._id : g));
+      let mine = all.filter((g) => assigned.includes(g._id) || user.role === 'security_supervisor');
+      if (user.role === 'security_supervisor' && !assigned.length) mine = all.filter((g) => g.status === 'active');
+      setGates(mine);
+      const saved = localStorage.getItem(storageKey);
+      const initial = (saved && mine.find((g) => g._id === saved)) || mine.find((g) => g.status === 'active') || mine[0];
+      if (initial) setGateId(initial._id);
+    }).catch(() => {});
+  }, [user, storageKey]);
+  const chooseGate = (id) => { setGateId(id); localStorage.setItem(storageKey, id); };
+  return { gates, gateId, setGateId: chooseGate, user };
+}
+
+export function GateSelector({ gates, gateId, onChange, compact }) {
+  if (!gates.length) return <div className="rounded-md bg-[#F5F5F7] border border-[#E5E5E7] px-4 py-3 text-[13px] text-[#111111]">No gate is assigned to your account yet. Ask your Company Admin / Supervisor to assign you a gate (Security Team → Edit).</div>;
+  return (
+    <div className="rounded-lg bg-white border border-[#E5E5E7] text-[#111111] px-4 py-3.5 flex flex-wrap items-center gap-3">
+      <DoorOpen className="h-4 w-4 text-[#111111] shrink-0" />
+      <div className="flex-1 min-w-[180px]">
+        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6E73]">You are verifying at</p>
+        <Select value={gateId} onChange={(e) => onChange(e.target.value)} className="mt-1">
+          {gates.map((g) => <option key={g._id} value={g._id}>{g.gateName} — {g.locationId?.locationName || 'Location'}{g.status !== 'active' ? ' (inactive)' : ''}</option>)}
+        </Select>
+      </div>
+      {!compact && gates.length > 1 && <p className="text-[12px] text-[#6E6E73]">Passes are only accepted at their approved gate.</p>}
+    </div>
+  );
+}
+
+export function GuardDashboard() {
+  const { gates, gateId, setGateId } = useGuardGates();
+  const [data, setData] = useState(null);
+  const { toast, show } = useToast();
+  const load = useCallback(async () => {
+    if (!gateId) return;
+    try { const { data: d } = await client.get('/gate/dashboard', { params: { gateId } }); setData(d.data); }
+    catch (e) { show(apiErrorMessage(e, 'Could not load gate dashboard'), 'error'); }
+  }, [gateId, show]);
+  useEffect(() => { load(); }, [load]);
+  return (
+    <div className="role-dashboard guard-dashboard space-y-4 max-w-3xl mx-auto">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Gate Dashboard</h1>
+        <p className="text-sm text-zinc-500">Hello Guard — verify visitors in seconds.</p>
+      </div>
+      <GateSelector gates={gates} gateId={gateId} onChange={setGateId} />
+      <Link to="/guard/verify" className="flex items-center justify-center gap-3 rounded-lg bg-[#111111] px-6 py-5 text-white text-[15px] font-medium hover:bg-[#2C2C2E] transition-colors">
+        <ScanLine className="h-5 w-5" /> Verify Visitor — OTP or QR
+      </Link>
+      {!data ? <Spinner label="Loading gate activity…" /> : (
+        <>
+          <div className="dashboard-metrics grid grid-cols-2 gap-3">
+            <StatCard animated icon={Eye} label="Expected today" value={data.expectedToday?.length ?? 0} sub="At your gate(s)" />
+            <StatCard animated icon={Users} label="Currently inside" value={data.currentlyInside} />
+          </div>
+          <Card className="dashboard-panel p-4">
+            <h3 className="font-bold text-zinc-900">Expected today</h3>
+            {data.expectedToday?.length ? (
+              <div className="mt-2 divide-y divide-zinc-200">
+                {data.expectedToday.slice(0, 8).map((inv) => (
+                  <div key={inv._id} className="flex items-center justify-between gap-3 py-2.5">
+                    <span className="min-w-0"><span className="block truncate text-sm font-semibold text-zinc-900">{inv.visitorId?.fullName}</span><span className="block text-xs text-zinc-500">Meets {inv.hostUserId?.fullName} · {inv.expectedArrival}</span></span>
+                    <Badge status={inv.approvalStatus} />
+                  </div>
+                ))}
+                {data.expectedToday.length > 8 && <Link to="/guard/expected" className="block pt-2 text-center text-sm font-semibold text-zinc-900">View all {data.expectedToday.length} expected</Link>}
+              </div>
+            ) : <p className="mt-2 text-sm text-zinc-500">No approved visitors expected at this gate today.</p>}
+          </Card>
+          <Card className="dashboard-panel p-4">
+            <h3 className="font-bold text-zinc-900">Recent activity</h3>
+            {data.recentActivity?.length ? (
+              <div className="mt-2 divide-y divide-zinc-200">
+                {data.recentActivity.map((log) => (
+                  <div key={log._id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
+                    <span><span className="font-semibold text-zinc-900">{log.visitorId?.fullName}</span><span className="block text-xs text-zinc-500">{fmtDateTime(log.checkInTime)} by {log.checkedInBy?.fullName}</span></span>
+                    <Badge status={log.status === 'inside' ? 'checked_in' : 'checked_out'}>{log.status === 'inside' ? 'Inside' : 'Out'}</Badge>
+                  </div>
+                ))}
+              </div>
+            ) : <p className="mt-2 text-sm text-zinc-500">No check-ins at this gate yet today.</p>}
+          </Card>
+        </>
+      )}
+      <Toast toast={toast} />
+    </div>
+  );
+}
+
+export function GuardVerifyPage() {
+  const { gates, gateId, setGateId } = useGuardGates();
+  const [mode, setMode] = useState('otp');
+  const [otp, setOtp] = useState('');
+  const [qrManual, setQrManual] = useState('');
+  const [verified, setVerified] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [checkingIn, setCheckingIn] = useState(false);
+  const [done, setDone] = useState(null);
+  const [scanning, setScanning] = useState(false);
+  const scannerRef = useRef(null);
+  const { toast, show } = useToast();
+
+  const stopScanner = useCallback(async () => {
+    if (scannerRef.current) {
+      try { await scannerRef.current.stop(); } catch {}
+      try { await scannerRef.current.clear(); } catch {}
+      scannerRef.current = null;
+    }
+    setScanning(false);
+  }, []);
+  useEffect(() => () => { stopScanner(); }, [stopScanner]);
+
+  const startScanner = async () => {
+    setError(''); setVerified(null); setDone(null);
+    try {
+      const { Html5Qrcode } = await import('html5-qrcode');
+      const el = document.getElementById('qr-reader');
+      if (!el) return;
+      await stopScanner();
+      const scanner = new Html5Qrcode('qr-reader');
+      scannerRef.current = scanner;
+      setScanning(true);
+      await scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 240, height: 240 } },
+        async (decoded) => {
+          await stopScanner();
+          setQrManual(decoded);
+          verifyQrToken(decoded);
+        },
+        () => {}
+      );
+    } catch (e) {
+      setScanning(false);
+      setError('Camera could not be opened (permission denied or no camera). Paste / type the QR token below instead — it works exactly the same.');
+    }
+  };
+
+  const doVerify = async (endpoint, payload) => {
+    if (!gateId) { setError('Select your gate first.'); return; }
+    setBusy(true); setError(''); setVerified(null); setDone(null);
+    try {
+      const { data } = await client.post(endpoint, { ...payload, gateId });
+      setVerified(data.data);
+    } catch (e) { setError(apiErrorMessage(e, 'Verification failed')); }
+    finally { setBusy(false); }
+  };
+  const verifyOtp = (e) => { e?.preventDefault?.(); doVerify('/gate/verify-otp', { otp: otp.trim() }); };
+  const verifyQrToken = (token) => { doVerify('/gate/verify-qr', { qrToken: token }); };
+  const verifyQr = (e) => { e?.preventDefault?.(); verifyQrToken(qrManual.trim()); };
+
+  const confirmCheckIn = async () => {
+    if (!verified) return;
+    setCheckingIn(true); setError('');
+    try {
+      const { data } = await client.post('/gate/check-in', { invitationId: verified.invitationId, gateId, via: verified.via });
+      setDone(data.data); setVerified(null); setOtp(''); setQrManual('');
+      show('Visitor checked in successfully');
+    } catch (e) { setError(apiErrorMessage(e, 'Check-in failed — the pass may have already been used')); }
+    finally { setCheckingIn(false); }
+  };
+  const reset = () => { setVerified(null); setError(''); setDone(null); setOtp(''); setQrManual(''); stopScanner(); };
+
+  return (
+    <div className="space-y-4 max-w-2xl mx-auto">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Verify Visitor</h1>
+        <p className="text-sm text-zinc-500">Enter the visitor’s OTP or scan their QR pass.</p>
+      </div>
+      <GateSelector gates={gates} gateId={gateId} onChange={(id) => { setGateId(id); reset(); }} />
+
+      {done ? (
+        <Card className="p-6 sm:p-8 text-center border-zinc-300">
+          <CheckCircle2 className="mx-auto h-16 w-16 text-zinc-900" />
+          <h2 className="mt-3 text-2xl font-bold text-zinc-900">Checked in — welcome!</h2>
+          <p className="mt-1.5 text-zinc-600">{done.visitor?.fullName} · {done.log?.checkInTime ? fmtDateTime(done.log.checkInTime) : ''}</p>
+          <p className="text-sm text-zinc-500">Reference {done.invitation?.referenceId} · Host has been notified.</p>
+          <Button className="mt-5 w-full sm:w-auto" onClick={reset}><ScanLine className="h-4 w-4" /> Verify next visitor</Button>
+        </Card>
+      ) : verified ? (
+        <Card className="overflow-hidden">
+          <div className="bg-[#111111] text-white px-5 py-4 flex items-center gap-3">
+            <CheckCircle2 className="h-6 w-6 shrink-0" />
+            <div><p className="font-semibold text-[15px] leading-tight">Pass verified — {verified.via === 'otp' ? 'OTP' : 'QR'} match</p><p className="text-[#A1A1AA] text-[12px]">Confirm identity below, then allow entry.</p></div>
+          </div>
+          <div className="p-5 space-y-4">
+            <div className="flex items-center gap-4">
+              {verified.visitor?.photograph
+                ? <img src={verified.visitor.photograph} alt="" className="h-14 w-14 rounded-md object-cover border border-[#E5E5E7]" />
+                : <span className="flex h-14 w-14 items-center justify-center rounded-md border border-[#E5E5E7] bg-[#F5F5F7] text-[#111111] text-[16px] font-semibold">{(verified.visitor?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>}
+              <div className="min-w-0">
+                <p className="text-[18px] font-semibold text-[#111111] truncate">{verified.visitor?.fullName}</p>
+                <p className="text-[13px] text-[#6E6E73]">{verified.visitor?.organization || '—'} · {verified.visitor?.phone}</p>
+                <p className="font-mono text-[11px] text-[#6E6E73]">{verified.referenceId}</p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-[13px]">
+              <div className="rounded-md border border-[#E5E5E7] bg-[#F5F5F7] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#6E6E73]">Person to meet</p><p className="font-medium text-[#111111] mt-0.5">{verified.host?.fullName} ({verified.host?.department || ''})</p></div>
+              <div className="rounded-md border border-[#E5E5E7] bg-[#F5F5F7] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#6E6E73]">Visit date</p><p className="font-medium text-[#111111] mt-0.5">{fmtDate(verified.visitDate)} {verified.expectedArrival}</p></div>
+              <div className="rounded-md border border-[#E5E5E7] bg-[#F5F5F7] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#6E6E73]">Location / Gate</p><p className="font-medium text-[#111111] mt-0.5">{verified.location?.locationName} / {verified.gate?.gateName}</p></div>
+              <div className="rounded-md border border-[#E5E5E7] bg-[#F5F5F7] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#6E6E73]">Purpose</p><p className="font-medium text-[#111111] mt-0.5">{verified.purpose || '—'}</p></div>
+            </div>
+            {error && <div className="rounded-md bg-red-50 border border-red-200 px-4 py-3 text-[13px] font-medium text-[#991B1B] flex gap-2"><XCircle className="h-4 w-4 shrink-0 mt-0.5" />{error}</div>}
+            <div className="grid grid-cols-[1fr_auto] gap-2">
+              <Button loading={checkingIn} onClick={confirmCheckIn} className="!py-3 !text-[14px]"><UserCheck className="h-4 w-4" /> Confirm entry &amp; check in</Button>
+              <Button variant="secondary" onClick={reset} className="!py-3">Cancel</Button>
+            </div>
+          </div>
+        </Card>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-1.5 rounded-md border border-[#E5E5E7] bg-[#F5F5F7] p-1">
+            <button onClick={() => { setMode('otp'); stopScanner(); }} className={`flex items-center justify-center gap-2 rounded py-2.5 text-[13px] font-medium transition-colors ${mode === 'otp' ? 'bg-white border border-[#E5E5E7] text-[#111111]' : 'text-[#6E6E73] hover:text-[#111111]'}`}><KeyRound className="h-4 w-4" /> Enter OTP</button>
+            <button onClick={() => setMode('qr')} className={`flex items-center justify-center gap-2 rounded py-2.5 text-[13px] font-medium transition-colors ${mode === 'qr' ? 'bg-white border border-[#E5E5E7] text-[#111111]' : 'text-[#6E6E73] hover:text-[#111111]'}`}><ScanLine className="h-4 w-4" /> Scan QR Code</button>
+          </div>
+
+          {error && (
+            <div className="rounded-md bg-red-50 border border-red-200 px-4 py-3 text-[13px] text-[#991B1B] flex gap-2.5 animate-fade-up">
+              <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+              <span><b>Not verified.</b> {error}</span>
+            </div>
+          )}
+
+          {mode === 'otp' ? (
+            <Card className="p-5">
+              <form onSubmit={verifyOtp} className="space-y-4">
+                <Field label="Visitor OTP (6 digits)">
+                  <Input inputMode="numeric" autoComplete="one-time-code" value={otp} onChange={(e) => setOtp(e.target.value.replace(/[^\d]/g, '').slice(0, 6))} placeholder="••••••" className="!text-center !text-3xl !font-bold tracking-[0.4em] !py-4" />
+                </Field>
+                <Button type="submit" loading={busy} disabled={otp.length < 6 || !gateId} className="w-full !py-4 !text-base"><KeyRound className="h-5 w-5" /> Verify OTP</Button>
+                <p className="text-center text-xs text-zinc-500">The OTP is on the visitor’s email / gate pass. It expires as configured by the company.</p>
+              </form>
+            </Card>
+          ) : (
+            <Card className="p-5 space-y-4">
+              <div id="qr-reader" className={`overflow-hidden rounded-xl ${scanning ? '' : 'hidden'}`} />
+              {!scanning ? (
+                <Button onClick={startScanner} disabled={!gateId} className="w-full !py-4 !text-base"><Camera className="h-5 w-5" /> Open camera & scan QR</Button>
+              ) : (
+                <Button variant="danger" onClick={stopScanner} className="w-full !py-3.5"><CameraOff className="h-5 w-5" /> Stop camera</Button>
+              )}
+              <div className="flex items-center gap-3 text-xs font-semibold text-zinc-500"><span className="h-px flex-1 bg-white" />OR PASTE QR TOKEN<span className="h-px flex-1 bg-white" /></div>
+              <form onSubmit={verifyQr} className="space-y-3">
+                <Textarea rows={3} value={qrManual} onChange={(e) => setQrManual(e.target.value)} placeholder="Scan result appears here, or paste the QR token from the visitor’s pass…" className="font-mono text-xs" />
+                <Button type="submit" variant="dark" loading={busy} disabled={!qrManual.trim() || !gateId} className="w-full !py-3.5"><ScanLine className="h-5 w-5" /> Verify QR token</Button>
+              </form>
+            </Card>
+          )}
+          <p className="text-center text-xs text-zinc-500 flex items-center justify-center gap-1.5"><ShieldAlert className="h-3.5 w-3.5" /> Passes only work at their approved gate, on the visit date, once. Never admit a visitor on a screenshot alone without verification.</p>
+        </>
+      )}
+      <Toast toast={toast} />
+    </div>
+  );
+}
+
+export function GuardExpectedPage() {
+  const { gates, gateId, setGateId } = useGuardGates();
+  const [items, setItems] = useState(null);
+  const [search, setSearch] = useState('');
+  const load = useCallback(async () => {
+    if (!gateId) return;
+    try { setItems(await fetchAll('/gate/expected', { gateId })); } catch { setItems([]); }
+  }, [gateId]);
+  useEffect(() => { load(); }, [load]);
+  const visible = (items || []).filter((inv) => !search || `${inv.visitorId?.fullName} ${inv.visitorId?.phone} ${inv.referenceId}`.toLowerCase().includes(search.toLowerCase()));
+  return (
+    <div className="space-y-4 max-w-3xl mx-auto">
+      <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Expected Visitors Today</h1><p className="text-sm text-zinc-500">{fmtDate(new Date())} at your gate.</p></div>
+      <GateSelector gates={gates} gateId={gateId} onChange={setGateId} compact />
+      <div className="relative"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" /><Input placeholder="Search name, phone or reference…" value={search} onChange={(e) => setSearch(e.target.value)} className="!pl-10 !py-3" /></div>
+      <Card>
+        {items === null ? <Spinner /> : visible.length === 0 ? (
+          <EmptyState icon={Eye} title="Nobody expected" message="Approved visitors for this gate will appear here. Walk-ins can be registered from the Walk-in tab." />
+        ) : (
+          <div className="divide-y divide-zinc-200">
+            {visible.map((inv) => (
+              <div key={inv._id} className="flex items-center gap-3 p-4">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-500/10 text-zinc-900 text-sm font-bold">{(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>
+                <div className="flex-1 min-w-0">
+                  <p className="truncate font-semibold text-zinc-900">{inv.visitorId?.fullName}</p>
+                  <p className="text-xs text-zinc-500 truncate">Meets {inv.hostUserId?.fullName} · {inv.expectedArrival || ''} · {inv.visitorId?.organization || ''}</p>
+                </div>
+                <Badge status={inv.approvalStatus} />
+                {inv.approvalStatus === 'approved' && <Link to="/guard/verify"><Button className="!px-3.5 !py-2">Verify</Button></Link>}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+export function GuardInsidePage() {
+  const { gates, gateId, setGateId } = useGuardGates();
+  const [items, setItems] = useState(null);
+  const [search, setSearch] = useState('');
+  const [confirmOut, setConfirmOut] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const { toast, show } = useToast();
+  const load = useCallback(async () => {
+    try { setItems(await fetchAll('/gate/current-visitors', gateId ? { gateId } : {})); }
+    catch (e) { show(apiErrorMessage(e, 'Could not load inside list'), 'error'); setItems([]); }
+  }, [gateId, show]);
+  useEffect(() => { load(); }, [load]);
+
+  const checkout = async (log) => {
+    setBusy(true);
+    try {
+      await client.post('/gate/check-out', { invitationId: log.visitorInvitationId, gateId });
+      show(`${log.visitorId?.fullName} checked out`); setConfirmOut(null); load();
+    } catch (e) { show(apiErrorMessage(e, 'Check-out failed'), 'error'); }
+    finally { setBusy(false); }
+  };
+  const visible = (items || []).filter((l) => !search || `${l.visitorId?.fullName} ${l.visitorId?.phone}`.toLowerCase().includes(search.toLowerCase()));
+
+  return (
+    <div className="space-y-4 max-w-3xl mx-auto">
+      <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Currently Inside</h1><p className="text-sm text-zinc-500">{items?.length ?? 0} visitor(s) on premises at your gate.</p></div>
+      <GateSelector gates={gates} gateId={gateId} onChange={setGateId} compact />
+      <div className="relative"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" /><Input placeholder="Search inside visitors…" value={search} onChange={(e) => setSearch(e.target.value)} className="!pl-10 !py-3" /></div>
+      <Card>
+        {items === null ? <Spinner /> : visible.length === 0 ? (
+          <EmptyState icon={Users} title="Nobody is inside" message="Checked-in visitors will appear here until they’re checked out." />
+        ) : (
+          <div className="divide-y divide-zinc-200">
+            {visible.map((log) => (
+              <div key={log._id} className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#E5E5E7] bg-[#F5F5F7] text-[#111111] font-medium text-[12px]">{(log.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-zinc-900">{log.visitorId?.fullName} <span className="font-normal text-zinc-500 text-sm">· meets {log.invitation?.hostUserId?.fullName}</span></p>
+                  <p className="text-xs text-zinc-500 flex flex-wrap gap-x-3"><span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{durationMins(log.checkInTime)} · in {fmtDateTime(log.checkInTime)}</span><span>{log.visitorId?.phone}</span><span>{log.invitation?.purpose}</span></p>
+                </div>
+                <Button variant={confirmOut?._id === log._id ? 'danger' : 'dark'} loading={busy && confirmOut?._id === log._id} onClick={() => (confirmOut?._id === log._id ? checkout(log) : setConfirmOut(log))} className="shrink-0">
+                  <LogOutIcon className="h-4 w-4" /> {confirmOut?._id === log._id ? 'Tap again to confirm OUT' : 'Check OUT'}
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <Toast toast={toast} />
+    </div>
+  );
+}
+
+export function GuardHistoryPage() {
+  const { gates, gateId, setGateId } = useGuardGates();
+  const [items, setItems] = useState(null);
+  const load = useCallback(async () => {
+    try { setItems(await fetchAll('/gate/history', gateId ? { gateId } : {})); } catch { setItems([]); }
+  }, [gateId]);
+  useEffect(() => { load(); }, [load]);
+  return (
+    <div className="space-y-4 max-w-4xl mx-auto">
+      <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Visitor History</h1><p className="text-sm text-zinc-500">Every check-in and check-out at your gates.</p></div>
+      <GateSelector gates={gates} gateId={gateId} onChange={setGateId} compact />
+      <Card>
+        {items === null ? <Spinner /> : items.length === 0 ? (
+          <EmptyState icon={History} title="No history yet" message="Completed visits at your gates will be listed here." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-zinc-50 border-b border-zinc-200"><tr><th className="px-4 py-3 text-left text-[11px] font-semibold uppercase text-zinc-500">Visitor</th><th className="px-4 py-3 text-left text-[11px] font-semibold uppercase text-zinc-500">Host</th><th className="px-4 py-3 text-left text-[11px] font-semibold uppercase text-zinc-500">In</th><th className="px-4 py-3 text-left text-[11px] font-semibold uppercase text-zinc-500">Out</th><th className="px-4 py-3 text-left text-[11px] font-semibold uppercase text-zinc-500">Status</th></tr></thead>
+              <tbody className="divide-y divide-zinc-200">
+                {items.map((l) => (
+                  <tr key={l._id}>
+                    <td className="px-4 py-3 text-sm"><span className="font-semibold text-zinc-900 block">{l.visitorId?.fullName}</span><span className="text-xs text-zinc-500">{l.invitation?.referenceId} · {l.entryGateId?.gateName}</span></td>
+                    <td className="px-4 py-3 text-sm text-zinc-600">{l.invitation?.hostUserId?.fullName || '—'}</td>
+                    <td className="px-4 py-3 text-sm text-zinc-600">{fmtDateTime(l.checkInTime)}<span className="block text-xs text-zinc-500">by {l.checkedInBy?.fullName}</span></td>
+                    <td className="px-4 py-3 text-sm text-zinc-600">{l.checkOutTime ? fmtDateTime(l.checkOutTime) : '—'}<span className="block text-xs text-zinc-500">{l.checkedOutBy ? `by ${l.checkedOutBy.fullName}` : ''}</span></td>
+                    <td className="px-4 py-3"><Badge status={l.status === 'inside' ? 'checked_in' : 'checked_out'}>{l.status === 'inside' ? 'Inside' : 'Out'}</Badge>{l.manualCorrection && <span className="block text-[11px] text-[#6E6E73] mt-1">Manual correction</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+export function GuardWalkInPage() {
+  const { gates, gateId, setGateId, user } = useGuardGates();
+  const [employees, setEmployees] = useState([]);
+  const [locations, setLocations] = useState([]);
+  const [form, setForm] = useState({ visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', hostUserId: '', purpose: '', locationId: '', gateId: '' });
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { toast, show } = useToast();
+
+  useEffect(() => {
+    fetchAll('/users').then((us) => setEmployees(us.filter((u) => ['company_admin', 'hr_manager', 'employee'].includes(u.role) && u.status !== 'suspended'))).catch(() => {});
+    fetchAll('/locations').then(setLocations).catch(() => {});
+  }, []);
+  useEffect(() => { if (gateId) setForm((f) => ({ ...f, gateId })); }, [gateId]);
+  useEffect(() => {
+    const g = gates.find((x) => x._id === form.gateId);
+    if (g) setForm((f) => ({ ...f, locationId: (typeof g.locationId === 'object' ? g.locationId._id : g.locationId) || f.locationId }));
+  }, [form.gateId, gates]);
+
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const submit = async (e) => {
+    e.preventDefault(); setError(''); setBusy(true);
+    try {
+      const { data } = await client.post('/gate/walk-in', form);
+      setResult(data.data);
+      show(data.message || 'Walk-in submitted');
+    } catch (err) { setError(apiErrorMessage(err, 'Could not register walk-in')); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="space-y-4 max-w-2xl mx-auto">
+      <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Walk-in Registration</h1><p className="text-sm text-zinc-500">Visitor arrived without an invitation? Register them — the host must approve before entry (unless your company auto-approves walk-ins).</p></div>
+      <GateSelector gates={gates} gateId={gateId} onChange={(id) => { setGateId(id); }} />
+      {result ? (
+        <Card className="p-6 text-center">
+          {result.log ? (
+            <>
+              <CheckCircle2 className="mx-auto h-14 w-14 text-zinc-900" />
+              <h2 className="mt-3 text-xl font-bold text-zinc-900">Walk-in approved & checked in</h2>
+              <p className="mt-1 text-sm text-zinc-500">{result.visitor?.fullName} is now inside. Reference {result.invitation?.referenceId}.</p>
+            </>
+          ) : (
+            <>
+              <Clock className="mx-auto h-12 w-12 text-[#111111]" />
+              <h2 className="mt-3 text-[18px] font-semibold text-[#111111]">Approval requested</h2>
+              <p className="mt-1 text-sm text-zinc-600">Reference <b className="font-mono">{result.invitation?.referenceId}</b> · {result.visitor?.fullName} is waiting at your gate.</p>
+              <p className="mt-2 text-sm text-zinc-500">The host has been notified. Watch <b>Approvals</b> (host side) — once approved, the visitor will appear under <b>Expected</b> and you can verify & check them in. If the host is nearby, ask them to open EntryMate → Approvals.</p>
+            </>
+          )}
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Link to="/guard/expected"><Button variant="secondary"><Eye className="h-4 w-4" /> View Expected</Button></Link>
+            <Button onClick={() => { setResult(null); setForm({ visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', hostUserId: '', purpose: '', locationId: form.locationId, gateId: form.gateId }); }}>Register another</Button>
+          </div>
+        </Card>
+      ) : (
+        <Card className="p-5">
+          <form onSubmit={submit} className="space-y-4">
+            {error && <div className="rounded-md bg-red-50 border border-red-200 px-4 py-3 text-[13px] font-medium text-[#991B1B]">{error}</div>}
+            <div className="grid sm:grid-cols-2 gap-4">
+              <Field label="Visitor name" required><Input required value={form.visitorName} onChange={set('visitorName')} placeholder="Full name" className="!py-3" /></Field>
+              <Field label="Mobile number" required><Input required value={form.visitorPhone} onChange={set('visitorPhone')} placeholder="+91 …" inputMode="tel" className="!py-3" /></Field>
+              <Field label="Email (optional)"><Input type="email" value={form.visitorEmail} onChange={set('visitorEmail')} placeholder="visitor@example.com" className="!py-3" /></Field>
+              <Field label="Organization"><Input value={form.visitorOrganization} onChange={set('visitorOrganization')} placeholder="Company" className="!py-3" /></Field>
+            </div>
+            <Field label="Person to meet" required>
+              <Select required value={form.hostUserId} onChange={set('hostUserId')} className="!py-3">
+                <option value="">Select employee / manager…</option>
+                {employees.map((u) => <option key={u._id} value={u._id}>{u.fullName}{u.department ? ` — ${u.department}` : ''}</option>)}
+              </Select>
+            </Field>
+            <Field label="Purpose of visit"><Textarea value={form.purpose} onChange={set('purpose')} placeholder="e.g. Deliver documents, interview…" /></Field>
+            <div className="grid sm:grid-cols-2 gap-4">
+              <Field label="Location" required>
+                <Select required value={form.locationId} onChange={set('locationId')}>
+                  <option value="">Select…</option>
+                  {locations.map((l) => <option key={l._id} value={l._id} disabled={l.activationStatus !== 'active'}>{l.locationName}{l.activationStatus !== 'active' ? ' (inactive)' : ''}</option>)}
+                </Select>
+              </Field>
+              <Field label="Gate" required>
+                <Select required value={form.gateId} onChange={set('gateId')}>
+                  <option value="">Select gate…</option>
+                  {gates.map((g) => <option key={g._id} value={g._id}>{g.gateName}</option>)}
+                </Select>
+              </Field>
+            </div>
+            <Button type="submit" loading={busy} disabled={!gateId} className="w-full !py-4 !text-base"><UserPlus className="h-5 w-5" /> Request approval & register walk-in</Button>
+          </form>
+        </Card>
+      )}
+      <Toast toast={toast} />
+    </div>
+  );
+}
+
+export function GuardProfilePage() {
+  const { user, company, logout } = useAuth();
+  const navigate = useNavigate();
+  const handleLogout = async () => { await logout(); navigate('/login'); };
+  const gateNames = (user?.assignedGates || []).map((g) => (typeof g === 'object' ? `${g.gateName || ''}` : g)).filter(Boolean);
+  return (
+    <div className="space-y-4 max-w-xl mx-auto">
+      <h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Profile</h1>
+      <Card className="p-5">
+        <div className="flex items-center gap-4">
+          <span className="flex h-14 w-14 items-center justify-center rounded-xl bg-zinc-900 text-white text-lg font-bold">{(user?.fullName || 'User').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>
+          <div>
+            <p className="text-lg font-bold text-zinc-900">{user?.fullName}</p>
+            <p className="text-sm text-zinc-500 capitalize">{user?.role?.replace(/_/g, ' ')}{user?.employeeId ? ` · ${user.employeeId}` : ''}</p>
+          </div>
+        </div>
+        <div className="mt-5 grid grid-cols-2 gap-3 text-sm">
+          <div className="rounded-xl bg-zinc-50 px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase text-zinc-500 flex items-center gap-1"><Building2 className="h-3 w-3" />Company</p><p className="font-semibold text-zinc-900 mt-0.5">{company?.companyName || '—'}</p></div>
+          <div className="rounded-xl bg-zinc-50 px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase text-zinc-500 flex items-center gap-1"><Phone className="h-3 w-3" />Phone</p><p className="font-semibold text-zinc-900 mt-0.5">{user?.phone || '—'}</p></div>
+          <div className="rounded-xl bg-zinc-50 px-3.5 py-2.5 sm:col-span-2"><p className="text-[11px] font-semibold uppercase text-zinc-500">Assigned gates (verify only here)</p><p className="font-semibold text-zinc-900 mt-0.5">{gateNames.length ? gateNames.join(' · ') : 'Contact your supervisor to assign gates'}</p></div>
+        </div>
+        <Button variant="danger" className="mt-5 w-full" onClick={handleLogout}><LogOutIcon className="h-4 w-4" /> Log out</Button>
+        <p className="mt-3 text-center text-xs text-zinc-500">Every verification & check-in you perform is recorded against your guard ID.</p>
+      </Card>
+    </div>
+  );
+}

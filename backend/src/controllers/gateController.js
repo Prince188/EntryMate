@@ -1,0 +1,365 @@
+const { z } = require('zod');
+const Company = require('../models/Company');
+const User = require('../models/User');
+const { Location, Gate } = require('../models/LocationGate');
+const { Visitor, VisitorInvitation, GatePass, VisitorLog } = require('../models/Visitor');
+const { ApiError, asyncHandler, audit, hashWithPepper, startOfDay, endOfDay } = require('../utils/helpers');
+const { sendEmail } = require('../services/notificationService');
+
+/**
+ * Gate verification rules (PRD §11/§14/§26):
+ * - OTP and QR verify the SAME invitation; a pass can be used only once.
+ * - Company comes from the GUARD's account (never from client input for tenant).
+ * - Guard must be assigned to the gate; location must be active; gate active;
+ *   invitation approved; visit date is today; pass not expired/cancelled/used.
+ * - Atomic claim via findOneAndUpdate(status:'active' -> 'used') prevents duplicate entry.
+ * - Failed verifications return generic reasons without exposing visitor PII beyond what the guard needs.
+ */
+
+function assertGuardGate(req, gateId) {
+  const assigned = (req.user.assignedGates || []).map(String);
+  if (req.user.role === 'security_guard' && !assigned.includes(String(gateId))) {
+    throw new ApiError(403, 'You are not assigned to this gate', 'WRONG_GATE');
+  }
+  // supervisors: restrict to assigned locations/gates when assignments exist
+  if (req.user.role === 'security_supervisor' && assigned.length && !assigned.includes(String(gateId))) {
+    throw new ApiError(403, 'You are not assigned to this gate', 'WRONG_GATE');
+  }
+}
+
+async function loadPassContext(req, gate, pass) {
+  const inv = await VisitorInvitation.findById(pass.visitorInvitationId);
+  if (!inv || inv.companyId.toString() !== req.companyId) throw new ApiError(400, 'Invalid pass', 'INVALID_PASS');
+  const visitor = await Visitor.findById(inv.visitorId);
+  const location = await Location.findById(inv.locationId);
+  const host = await User.findById(inv.hostUserId).select('fullName email phone department');
+  const passGate = await Gate.findById(inv.gateId);
+  return { inv, visitor, location, host, passGate };
+}
+
+async function gateAllowedForPass(req, gate, ctx) {
+  const { inv, location, passGate } = ctx;
+  if (location._id.toString() !== gate.locationId.toString()) return false;
+  if (passGate && passGate._id.toString() === gate._id.toString()) return true;
+  const company = await Company.findById(req.companyId).select('settings').lean();
+  const s = company?.settings || {};
+  if (s.allowAlternateGates && !s.strictGateOnly) return true;
+  if (s.supervisorCanAuthorizeAlternate && req.user.role === 'security_supervisor') return true;
+  return false;
+}
+
+async function validatePassCommon(req, gate, ctx) {
+  const { inv, location, passGate } = ctx;
+  if (!location || location.activationStatus !== 'active') throw new ApiError(400, 'Location is inactive', 'LOCATION_INACTIVE');
+  if (gate.status !== 'active') throw new ApiError(400, 'This gate is inactive', 'GATE_INACTIVE');
+  if (inv.approvalStatus === 'cancelled') throw new ApiError(400, 'This invitation has been cancelled', 'CANCELLED');
+  if (inv.approvalStatus === 'rejected') throw new ApiError(400, 'This visitor was not approved', 'NOT_APPROVED');
+  if (inv.approvalStatus === 'expired') throw new ApiError(400, 'This pass has expired', 'EXPIRED');
+  if (inv.approvalStatus === 'checked_in') throw new ApiError(400, 'This pass has already been used', 'ALREADY_USED');
+  if (inv.approvalStatus === 'checked_out') throw new ApiError(400, 'This visitor has already checked out', 'ALREADY_USED');
+  if (inv.approvalStatus !== 'approved') throw new ApiError(400, 'This visitor is not approved for entry', 'NOT_APPROVED');
+  // visit date check (same calendar day, local server tz)
+  const todayS = startOfDay(); const todayE = endOfDay();
+  const vd = new Date(inv.visitDate);
+  if (vd < todayS || vd > todayE) throw new ApiError(400, 'Invalid visit date — this pass is not valid today', 'WRONG_DATE');
+  // gate check (strict by default; company settings may allow alternates at same location)
+  if (!(await gateAllowedForPass(req, gate, ctx))) {
+    if (location._id.toString() !== gate.locationId.toString()) throw new ApiError(400, 'Wrong location for this gate', 'WRONG_LOCATION');
+    throw new ApiError(400, 'Wrong gate — this visitor is approved for a different gate', 'WRONG_GATE');
+  }
+}
+
+async function verifyCommon(req, { gateId, via }) {
+  if (!gateId) throw new ApiError(400, 'Select your gate first');
+  assertGuardGate(req, gateId);
+  const gate = await Gate.findOne({ _id: gateId, companyId: req.companyId });
+  if (!gate) throw new ApiError(404, 'Gate not found at your company', 'NOT_FOUND');
+  return gate;
+}
+
+/** Step 1: verify OTP/QR → returns visitor summary for guard to CONFIRM entry (no state change beyond attempt counting). */
+const verifyOtp = asyncHandler(async (req, res) => {
+  const { otp, gateId } = z.object({ otp: z.string().min(4).max(12), gateId: z.string() }).parse(req.body);
+  const gate = await verifyCommon(req, { gateId, via: 'otp' });
+  const otpHash = hashWithPepper(otp.trim());
+  // OTPs are per-invitation; find candidate passes in this company with matching hash
+  const passes = await GatePass.find({ companyId: req.companyId, otpHash }).lean();
+  if (!passes.length) throw new ApiError(400, 'Invalid OTP', 'INVALID_OTP');
+  const pass = passes[0];
+  const ctx = await loadPassContext(req, gate, pass);
+  if (pass.status === 'cancelled') throw new ApiError(400, 'This invitation has been cancelled', 'CANCELLED');
+  if (pass.status === 'used') throw new ApiError(400, 'This pass has already been used', 'ALREADY_USED');
+  if (new Date(pass.validUntil) < new Date() || new Date(pass.otpExpiresAt) < new Date()) {
+    // count attempt but don't reveal more than needed
+    throw new ApiError(400, 'OTP has expired. Ask the visitor to request a new pass from their host.', 'EXPIRED_OTP');
+  }
+  await validatePassCommon(req, gate, ctx);
+  res.json({
+    success: true, data: {
+      verified: true, via: 'otp', invitationId: ctx.inv._id, referenceId: ctx.inv.referenceId,
+      visitor: ctx.visitor, host: ctx.host, location: ctx.location, gate: ctx.passGate,
+      purpose: ctx.inv.purpose, visitDate: ctx.inv.visitDate,
+      expectedArrival: ctx.inv.expectedArrival, expectedDeparture: ctx.inv.expectedDeparture,
+    },
+  });
+});
+
+const verifyQr = asyncHandler(async (req, res) => {
+  const { qrToken, gateId } = z.object({ qrToken: z.string().min(10), gateId: z.string() }).parse(req.body);
+  const gate = await verifyCommon(req, { gateId, via: 'qr' });
+  // qrToken may be the raw token, or a JSON/stringified payload containing it, or a full URL
+  let raw = qrToken.trim();
+  try { const parsed = JSON.parse(raw); if (parsed?.qrToken) raw = parsed.qrToken; } catch {}
+  if (raw.includes('/')) raw = raw.split('/').pop();
+  const hash = hashWithPepper(raw);
+  const pass = await GatePass.findOne({ companyId: req.companyId, qrTokenHash: hash }).lean();
+  if (!pass) throw new ApiError(400, 'Invalid QR code', 'INVALID_QR');
+  const ctx = await loadPassContext(req, gate, pass);
+  if (pass.status === 'cancelled') throw new ApiError(400, 'This invitation has been cancelled', 'CANCELLED');
+  if (pass.status === 'used') throw new ApiError(400, 'This pass has already been used', 'ALREADY_USED');
+  if (new Date(pass.validUntil) < new Date()) throw new ApiError(400, 'This pass has expired', 'EXPIRED');
+  await validatePassCommon(req, gate, ctx);
+  res.json({
+    success: true, data: {
+      verified: true, via: 'qr', invitationId: ctx.inv._id, referenceId: ctx.inv.referenceId,
+      visitor: ctx.visitor, host: ctx.host, location: ctx.location, gate: ctx.passGate,
+      purpose: ctx.inv.purpose, visitDate: ctx.inv.visitDate,
+      expectedArrival: ctx.inv.expectedArrival, expectedDeparture: ctx.inv.expectedDeparture,
+    },
+  });
+});
+
+/** Step 2: guard confirms → atomic check-in. Requires re-validation (pass may have been used between verify and confirm). */
+const checkIn = asyncHandler(async (req, res) => {
+  const { invitationId, gateId, via } = z.object({
+    invitationId: z.string(), gateId: z.string(), via: z.enum(['otp', 'qr']).optional(),
+  }).parse(req.body);
+  assertGuardGate(req, gateId);
+  const gate = await Gate.findOne({ _id: gateId, companyId: req.companyId });
+  if (!gate) throw new ApiError(404, 'Gate not found');
+  const inv = await VisitorInvitation.findOne({ _id: invitationId, companyId: req.companyId });
+  if (!inv) throw new ApiError(404, 'Invitation not found');
+  if (inv.approvalStatus === 'checked_in') throw new ApiError(400, 'Visitor is already checked in', 'ALREADY_USED');
+  if (inv.approvalStatus !== 'approved') throw new ApiError(400, 'Visitor is not approved for entry', 'NOT_APPROVED');
+
+  const location = await Location.findById(inv.locationId);
+  if (!location || location.activationStatus !== 'active') throw new ApiError(400, 'Location is inactive', 'LOCATION_INACTIVE');
+  const ctxForGate = await loadPassContext(req, gate, { visitorInvitationId: inv._id });
+  if (!(await gateAllowedForPass(req, gate, ctxForGate))) throw new ApiError(400, 'Wrong gate — visitor is approved for a different gate', 'WRONG_GATE');
+
+  // Atomic pass claim: only one request can flip active -> used
+  const now = new Date();
+  const claimed = await GatePass.findOneAndUpdate(
+    { visitorInvitationId: inv._id, companyId: req.companyId, status: 'active', validUntil: { $gt: now } },
+    { status: 'used', usedAt: now, usedVia: via || 'otp' },
+    { new: true }
+  );
+  if (!claimed) throw new ApiError(400, 'This pass is invalid, expired, or has already been used', 'ALREADY_USED');
+
+  // Atomic invitation transition approved -> checked_in
+  const updated = await VisitorInvitation.findOneAndUpdate(
+    { _id: inv._id, approvalStatus: 'approved' },
+    { approvalStatus: 'checked_in' }, { new: true }
+  );
+  if (!updated) throw new ApiError(400, 'Visitor is already checked in', 'ALREADY_USED');
+
+  const log = await VisitorLog.create({
+    companyId: req.companyId, visitorInvitationId: inv._id, visitorId: inv.visitorId,
+    locationId: inv.locationId, branchId: inv.locationId, entryGateId: gate._id, checkedInBy: req.user._id,
+    checkInTime: now, status: 'inside',
+  });
+  await audit(req, 'gate.check_in', 'VisitorLog', log._id, { referenceId: inv.referenceId, gateId: gate._id, branchId: inv.locationId, via: via || 'otp' }, { branchId: inv.locationId });
+
+  const visitor = await Visitor.findById(inv.visitorId);
+  const host = await User.findById(inv.hostUserId);
+  if (host?.email) {
+    await sendEmail({
+      companyId: req.companyId, recipient: host.email, type: 'visitor_arrived',
+      subject: `Visitor arrived — ${visitor?.fullName || ''}`,
+      body: `Hello ${host.fullName},\n\n${visitor?.fullName || 'Your visitor'} (${inv.referenceId}) checked in at ${gate.gateName}, ${location.locationName} at ${now.toLocaleString()}.\n\n— EntryMate`, referenceId: inv.referenceId,
+    });
+  }
+  res.json({ success: true, message: 'Visitor checked in', data: { invitation: updated, log, visitor } });
+});
+
+const checkOut = asyncHandler(async (req, res) => {
+  const { invitationId, gateId } = z.object({ invitationId: z.string(), gateId: z.string().optional() }).parse(req.body);
+  const inv = await VisitorInvitation.findOne({ _id: invitationId, companyId: req.companyId });
+  if (!inv) throw new ApiError(404, 'Invitation not found');
+  if (inv.approvalStatus !== 'checked_in') throw new ApiError(400, 'Visitor is not currently checked in', 'NOT_INSIDE');
+  if (gateId) {
+    assertGuardGate(req, gateId);
+    const gate = await Gate.findOne({ _id: gateId, companyId: req.companyId });
+    if (!gate) throw new ApiError(404, 'Exit gate not found');
+  }
+  const now = new Date();
+  const updated = await VisitorInvitation.findOneAndUpdate(
+    { _id: inv._id, approvalStatus: 'checked_in' }, { approvalStatus: 'checked_out' }, { new: true }
+  );
+  if (!updated) throw new ApiError(400, 'Visitor is not currently checked in', 'NOT_INSIDE');
+  const log = await VisitorLog.findOneAndUpdate(
+    { visitorInvitationId: inv._id },
+    { checkOutTime: now, checkedOutBy: req.user._id, exitGateId: gateId || inv.gateId, status: 'checked_out' },
+    { new: true }
+  );
+  await audit(req, 'gate.check_out', 'VisitorLog', log?._id, { referenceId: inv.referenceId, gateId, branchId: inv.locationId }, { branchId: inv.locationId });
+  const visitor = await Visitor.findById(inv.visitorId);
+  const host = await User.findById(inv.hostUserId);
+  if (host?.email) {
+    await sendEmail({
+      companyId: req.companyId, recipient: host.email, type: 'visitor_checked_out',
+      subject: `Visitor checked out — ${visitor?.fullName || ''}`,
+      body: `Hello ${host.fullName},\n\n${visitor?.fullName || 'Your visitor'} (${inv.referenceId}) checked out at ${now.toLocaleString()}.\n\n— EntryMate`, referenceId: inv.referenceId,
+    });
+  }
+  res.json({ success: true, message: 'Visitor checked out', data: { invitation: updated, log } });
+});
+
+// Manual correction (admin only) — visitor left without checkout
+const manualCheckOut = asyncHandler(async (req, res) => {
+  const { note = '' } = z.object({ note: z.string().optional().default('') }).parse(req.body || {});
+  const inv = await VisitorInvitation.findOne({ _id: req.params.id, companyId: req.companyId });
+  if (!inv) throw new ApiError(404, 'Invitation not found');
+  if (inv.approvalStatus !== 'checked_in') throw new ApiError(400, 'Visitor is not currently checked in');
+  const now = new Date();
+  await VisitorInvitation.findOneAndUpdate({ _id: inv._id, approvalStatus: 'checked_in' }, { approvalStatus: 'checked_out' });
+  const log = await VisitorLog.findOneAndUpdate(
+    { visitorInvitationId: inv._id },
+    { checkOutTime: now, checkedOutBy: req.user._id, status: 'checked_out', manualCorrection: note || `Manual correction by ${req.user.fullName} (${req.user.role})` },
+    { new: true }
+  );
+  await audit(req, 'gate.manual_checkout', 'VisitorLog', log?._id, { referenceId: inv.referenceId, note });
+  res.json({ success: true, data: { invitation: inv, log } });
+});
+
+const currentVisitors = asyncHandler(async (req, res) => {
+  const q = { companyId: req.companyId, status: 'inside' };
+  let gateFilter = req.query.gateId;
+  if (req.user.role === 'security_guard') {
+    const assigned = (req.user.assignedGates || []).map(String);
+    if (gateFilter && !assigned.includes(gateFilter)) throw new ApiError(403, 'You are not assigned to this gate');
+    q.$or = [{ entryGateId: { $in: req.user.assignedGates || [] } }];
+    if (gateFilter) q.entryGateId = gateFilter;
+  } else if (gateFilter) q.entryGateId = gateFilter;
+  if (req.query.locationId) q.locationId = req.query.locationId;
+  const logs = await VisitorLog.find(q).sort({ checkInTime: -1 })
+    .populate('visitorId').populate('entryGateId', 'gateName gateId').populate('exitGateId', 'gateName')
+    .populate('checkedInBy', 'fullName').populate('locationId', 'locationName').lean();
+  const invitations = await Promise.all(logs.map(async (log) => {
+    const inv = await VisitorInvitation.findById(log.visitorInvitationId).populate('hostUserId', 'fullName phone department').lean();
+    return { ...log, invitation: inv };
+  }));
+  res.json({ success: true, data: invitations });
+});
+
+const gateDashboard = asyncHandler(async (req, res) => {
+  const assignedGates = req.user.assignedGates || [];
+  let gateIds = req.query.gateId ? [req.query.gateId] : (assignedGates.map(String));
+  if (req.user.role === 'security_guard') {
+    if (req.query.gateId && !gateIds.includes(req.query.gateId)) throw new ApiError(403, 'Not assigned to this gate');
+  }
+  const gates = await Gate.find({ companyId: req.companyId, _id: { $in: gateIds.length ? gateIds : assignedGates } })
+    .populate('locationId', 'locationName locationId activationStatus city').lean();
+  const today = { $gte: startOfDay(), $lte: endOfDay() };
+  const expectedQ = { companyId: req.companyId, visitDate: today, approvalStatus: { $in: ['approved', 'checked_in'] } };
+  if (gateIds.length) expectedQ.gateId = { $in: gateIds };
+  if (req.user.role === 'security_guard' && !gateIds.length) expectedQ.gateId = { $in: [] };
+  const [expected, insideCount, recentLogs] = await Promise.all([
+    VisitorInvitation.find(expectedQ).sort({ expectedArrival: 1 }).limit(50)
+      .populate('visitorId').populate('hostUserId', 'fullName').populate('gateId', 'gateName').populate('locationId', 'locationName').lean(),
+    VisitorLog.countDocuments({ companyId: req.companyId, status: 'inside', ...(gateIds.length ? { entryGateId: { $in: gateIds } } : {}) }),
+    VisitorLog.find({ companyId: req.companyId, ...(gateIds.length ? { entryGateId: { $in: gateIds } } : {}) }).sort({ checkInTime: -1 }).limit(10)
+      .populate('visitorId').populate('entryGateId', 'gateName').populate('checkedInBy', 'fullName').lean(),
+  ]);
+  res.json({ success: true, data: { gates, expectedToday: expected, currentlyInside: insideCount, recentActivity: recentLogs } });
+});
+
+const expectedVisitors = asyncHandler(async (req, res) => {
+  const assigned = (req.user.assignedGates || []).map(String);
+  const q = { companyId: req.companyId, visitDate: { $gte: startOfDay(), $lte: endOfDay() }, approvalStatus: { $in: ['approved', 'pending_approval', 'checked_in'] } };
+  if (req.user.role === 'security_guard') q.gateId = { $in: req.user.assignedGates || [] };
+  if (req.query.gateId) {
+    if (req.user.role === 'security_guard' && !assigned.includes(req.query.gateId)) throw new ApiError(403, 'Not assigned to this gate');
+    q.gateId = req.query.gateId;
+  }
+  const items = await VisitorInvitation.find(q).sort({ expectedArrival: 1 })
+    .populate('visitorId').populate('hostUserId', 'fullName').populate('gateId', 'gateName').populate('locationId', 'locationName').lean();
+  res.json({ success: true, data: items });
+});
+
+const gateHistory = asyncHandler(async (req, res) => {
+  const q = { companyId: req.companyId };
+  if (req.user.role === 'security_guard') q.entryGateId = { $in: req.user.assignedGates || [] };
+  if (req.query.gateId) q.entryGateId = req.query.gateId;
+  if (req.query.from || req.query.to) {
+    q.checkInTime = {};
+    if (req.query.from) q.checkInTime.$gte = new Date(req.query.from);
+    if (req.query.to) q.checkInTime.$lte = endOfDay(new Date(req.query.to));
+  }
+  const logs = await VisitorLog.find(q).sort({ checkInTime: -1 }).limit(200)
+    .populate('visitorId').populate('entryGateId', 'gateName').populate('exitGateId', 'gateName')
+    .populate('checkedInBy', 'fullName').populate('checkedOutBy', 'fullName').populate('locationId', 'locationName').lean();
+  const data = await Promise.all(logs.map(async (log) => {
+    const inv = await VisitorInvitation.findById(log.visitorInvitationId).select('referenceId purpose hostUserId').populate('hostUserId', 'fullName').lean();
+    return { ...log, invitation: inv };
+  }));
+  res.json({ success: true, data });
+});
+
+// ---------- Walk-in ----------
+const createWalkIn = asyncHandler(async (req, res) => {
+  const data = z.object({
+    visitorName: z.string().min(2), visitorPhone: z.string().min(7),
+    visitorEmail: z.string().email().optional().or(z.literal('')),
+    visitorOrganization: z.string().optional().default(''),
+    hostUserId: z.string(), purpose: z.string().optional().default(''),
+    locationId: z.string().optional(), gateId: z.string(),
+  }).parse(req.body);
+  assertGuardGate(req, data.gateId);
+  const gate = await Gate.findOne({ _id: data.gateId, companyId: req.companyId });
+  if (!gate) throw new ApiError(404, 'Gate not found');
+  const loc = await Location.findOne({ _id: data.locationId || gate.locationId, companyId: req.companyId });
+  if (!loc || loc.activationStatus !== 'active') throw new ApiError(400, 'Office is inactive', 'LOCATION_INACTIVE');
+  const host = await User.findOne({ _id: data.hostUserId, companyId: req.companyId, status: { $ne: 'suspended' } });
+  if (!host) throw new ApiError(400, 'Selected employee does not belong to your company', 'TENANT_MISMATCH');
+  const company = await Company.findById(req.companyId);
+  const { _findOrCreateVisitor } = require('./visitorController');
+  const visitor = await _findOrCreateVisitor(req.companyId, { fullName: data.visitorName, email: data.visitorEmail || '', phone: data.visitorPhone, organization: data.visitorOrganization, branchId: loc._id });
+  if (visitor.isBlacklisted) throw new ApiError(403, 'This visitor is blacklisted and cannot enter.', 'BLACKLISTED');
+  const year = new Date().getFullYear();
+  const count = await VisitorInvitation.countDocuments({ referenceId: { $regex: `^EM-${year}-` } });
+  const autoApprove = company?.settings?.walkInAutoApprove === true;
+  const inv = await VisitorInvitation.create({
+    companyId: req.companyId, visitorId: visitor._id,
+    referenceId: `EM-${year}-${String(count + 1).padStart(6, '0')}`,
+    hostUserId: host._id, locationId: loc._id, branchId: loc._id, gateId: gate._id,
+    department: host.department || '', purpose: data.purpose,
+    visitDate: new Date(), expectedArrival: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    approvalStatus: autoApprove ? 'approved' : 'pending_approval',
+    invitationSource: 'walk_in', createdBy: req.user._id, walkInRequestedBy: req.user._id,
+    approvedBy: autoApprove ? req.user._id : null, approvedAt: autoApprove ? new Date() : null,
+  });
+  await audit(req, 'visitor.walk_in_created', 'VisitorInvitation', inv._id, { autoApprove, branchId: loc._id }, { branchId: loc._id });
+  if (autoApprove) {
+    const { _afterApproval } = require('./visitorController');
+    const issued = await _afterApproval(inv);
+    // guard can immediately check in
+    const now = new Date();
+    const claimed = await GatePass.findOneAndUpdate({ visitorInvitationId: inv._id, status: 'active' }, { status: 'used', usedAt: now, usedVia: 'otp' }, { new: true });
+    void claimed;
+    await VisitorInvitation.findByIdAndUpdate(inv._id, { approvalStatus: 'checked_in' });
+    const log = await VisitorLog.create({
+      companyId: req.companyId, visitorInvitationId: inv._id, visitorId: visitor._id,
+      locationId: loc._id, branchId: loc._id, entryGateId: gate._id, checkedInBy: req.user._id, checkInTime: now, status: 'inside',
+    });
+    return res.status(201).json({ success: true, message: 'Walk-in auto-approved and checked in', data: { invitation: inv, log, visitor } });
+  }
+  await sendEmail({
+    companyId: req.companyId, recipient: host.email, type: 'walk_in_approval_request',
+    subject: `Walk-in visitor approval — ${visitor.fullName} at ${gate.gateName}`,
+    body: `Hello ${host.fullName},\n\n${visitor.fullName} has arrived at ${gate.gateName} (${loc.locationName}) without a prior invitation and is waiting for your approval.\n\nReference: ${inv.referenceId}\nPurpose: ${data.purpose || '-'}\n\nOpen EntryMate → Approvals to approve (the guard can then check them in) or reject.\n\n— EntryMate`, referenceId: inv.referenceId,
+  });
+  res.status(201).json({ success: true, message: 'Walk-in approval requested from host', data: { invitation: inv, visitor } });
+});
+
+module.exports = { verifyOtp, verifyQr, checkIn, checkOut, manualCheckOut, currentVisitors, gateDashboard, expectedVisitors, gateHistory, createWalkIn };

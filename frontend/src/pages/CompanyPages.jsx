@@ -1,0 +1,744 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import QRCode from 'react-qr-code';
+import {
+  Users, UserCheck, Clock, LogOut as LogOutIcon, Hourglass, MapPin, DoorOpen, Plus, Search, Link2, Copy, Check,
+  ShieldCheck, CalendarDays, Building2, Phone, Mail, XCircle, CheckCircle2, Printer, RefreshCw, Download, FileSpreadsheet,
+  Pencil, Power, Trash2, UserPlus, Eye, Ban, Settings as SettingsIcon, CreditCard,
+} from 'lucide-react';
+import client, { apiErrorMessage } from '../api/client';
+import { useAuth } from '../context/AuthContext';
+import { companyDestinations } from '../components/companyDestinations';
+import AnimatedNumber from '../components/AnimatedNumber';
+import LinkDetailsModal from '../components/LinkDetailsModal';
+import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Textarea, Toast, inputCls, tdCls, thCls, useToast } from '../components/ui';
+import { IN_RUPEE, fmtDate, fmtDateTime, todayISO, statusLabel } from '../utils/format';
+
+async function fetchAll(url, params = {}) {
+  const { data } = await client.get(url, { params: { limit: 100, ...params } });
+  return data.data || [];
+}
+
+// ---------- Shared selects ----------
+function useLocationsGates() {
+  const [locations, setLocations] = useState([]);
+  const [gates, setGates] = useState([]);
+  const [users, setUsers] = useState([]);
+  const load = useCallback(async () => {
+    const [locs, gts, us] = await Promise.all([
+      fetchAll('/locations').catch(() => []),
+      fetchAll('/gates').catch(() => []),
+      fetchAll('/users').catch(() => []),
+    ]);
+    setLocations(locs); setGates(gts); setUsers(us);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  return { locations, gates, users, load, setLocations, setGates, setUsers };
+}
+
+// ---------------- Dashboard ----------------
+export function CompanyDashboard() {
+  const { user, company } = useAuth();
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [date, setDate] = useState(todayISO());
+  const isAdmin = user?.role === 'company_admin';
+  const isManager = user?.role === 'hr_manager';
+  const canManage = isAdmin || isManager;
+
+  const load = useCallback(async () => {
+    try {
+      const { data: d } = await client.get('/companies/dashboard', { params: { date } });
+      setData(d.data); setError('');
+    } catch (e) { setError(apiErrorMessage(e, 'Could not load dashboard')); }
+  }, [date]);
+  useEffect(() => { load(); }, [load]);
+  return (
+    <div className="company-dashboard role-dashboard">
+      <div className="dashboard-heading">
+        <div>
+          <p className="dashboard-eyebrow">{company?.companyName || 'Company workspace'}</p>
+          <h1>Welcome, {user?.fullName?.split(' ')[0] || 'there'}</h1>
+          <p>{canManage ? 'Your office activity and tasks in one place.' : 'Your visitor workspace at a glance.'}</p>
+        </div>
+        <label className="dashboard-date">
+          <span>Activity date</span>
+          <Input type="date" value={date} onChange={(e) => { if (e.target.value) setDate(e.target.value); }} className="!w-auto" />
+        </label>
+      </div>
+      {error && <div className="mb-4 rounded-md bg-red-50 border border-red-200 px-4 py-3 text-[13px] text-[#991B1B]">{error}</div>}
+      {!data && !error && <Spinner label="Loading activity…" />}
+      {data && (
+        <>
+          <div className="dashboard-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <StatCard animated icon={Users} label="Visitors on date" value={data.visitorsToday} />
+            <StatCard animated icon={UserCheck} label="Expected" value={data.expectedVisitors} sub="Approved for the day" />
+            <StatCard animated icon={Clock} label="Currently inside" value={data.currentlyInside} sub="Live count" />
+            <StatCard animated icon={Hourglass} label="Pending approvals" value={data.pendingApprovals} sub="Awaiting review" />
+          </div>
+
+        </>
+      )}
+      <section className="dashboard-hub" aria-label="Workspace tools">
+        {companyDestinations(user, data?.pendingApprovals).map((group) => (
+          <div className="dashboard-hub-group" key={group.title}>
+            <h2>{group.title}</h2>
+            <div className="dashboard-hub-grid">
+              {group.items.map(({ to, icon: Icon, title, description, primary, count }) => (
+                <Link key={to} to={to} className={`dashboard-hub-card ${primary ? 'dashboard-hub-primary' : ''}`}>
+                  <span className="dashboard-hub-icon"><Icon size={20} strokeWidth={1.8} /></span>
+                  <span className="dashboard-hub-copy">
+                    <span className="dashboard-hub-title">{title}{count > 0 && <span className="dashboard-hub-count"><AnimatedNumber value={count} /></span>}</span>
+                    <span className="dashboard-hub-description">{description}</span>
+                  </span>
+                  <span className="dashboard-hub-arrow" aria-hidden="true">→</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        ))}
+      </section>
+      {data && (
+        <>
+          <div className={`dashboard-panels mt-6 grid gap-4 ${canManage ? 'lg:grid-cols-3' : ''}`}>
+            <Card className={`p-5 ${canManage ? 'lg:col-span-2' : ''}`}>
+              <div className="flex items-center justify-between pb-3 border-b border-[#E5E5E7]">
+                <h3 className="text-[14px] font-semibold text-[#111111]">Recent visitor activity</h3>
+                <Link to="/app/visitors" className="text-[12px] font-medium text-[#111111] hover:underline">View all</Link>
+              </div>
+              <div className="divide-y divide-[#E5E5E7]">
+                {data.recentActivity?.length ? data.recentActivity.map((inv) => (
+                  <div key={inv._id} className="flex flex-wrap items-center gap-3 py-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#E5E5E7] bg-[#F5F5F7] text-[#111111] text-[11px] font-medium">
+                      {(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
+                    </span>
+                    <div className="flex-1 min-w-[160px]">
+                      <p className="dashboard-visitor-name text-[13px] font-medium text-[#111111]">{inv.visitorId?.fullName} <span className="font-normal text-[#6E6E73]">· meets {inv.hostUserId?.fullName}</span></p>
+                      <p className="text-[12px] text-[#6E6E73]"><span className="font-mono">{inv.referenceId}</span> · {fmtDate(inv.visitDate)} {inv.expectedArrival} · {inv.locationId?.locationName} / {inv.gateId?.gateName}</p>
+                    </div>
+                    <Badge status={inv.approvalStatus} />
+                  </div>
+                )) : <p className="py-8 text-center text-[13px] text-[#6E6E73]">No visitor activity yet. Create your first invitation.</p>}
+              </div>
+            </Card>
+            {canManage && <Card className="p-5">
+              <h3 className="text-[14px] font-semibold text-[#111111] pb-3 border-b border-[#E5E5E7]">Office &amp; gates</h3>
+              <div className="mt-3 space-y-2.5 text-[13px]">
+                <p className="flex justify-between"><span className="text-[#6E6E73] flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5" />Office</span><b className="font-semibold text-[#111111] truncate max-w-[160px]">{data.locations?.[0]?.locationName || company?.companyName}</b></p>
+                <p className="flex justify-between"><span className="text-[#6E6E73] flex items-center gap-1.5"><DoorOpen className="h-3.5 w-3.5" />Active gates</span><b className="font-semibold tabular-nums text-[#111111]"><AnimatedNumber value={data.activeGates} /></b></p>
+              </div>
+              <div className="mt-4 border-t border-[#E5E5E7] pt-3 space-y-2">
+                {(data.gates || []).slice(0, 5).map((g) => (
+                  <div key={g._id} className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[13px] text-[#111111]">{g.gateName}</span>
+                    <Badge status={g.status} />
+                  </div>
+                ))}
+                {!(data.gates || []).length && <p className="text-[12px] text-[#6E6E73]">No gates configured yet.</p>}
+              </div>
+              {canManage && (
+                <div className="mt-5 grid grid-cols-2 gap-2">
+                  <Link to="/app/gates" className="rounded-md border border-[#E5E5E7] bg-white px-3 py-2 text-center text-[12px] font-medium text-[#111111] hover:bg-[#F5F5F7] transition-colors">Manage Gates</Link>
+                  <Link to={isAdmin ? '/app/settings' : '/app/employees'} className="rounded-md border border-[#E5E5E7] bg-white px-3 py-2 text-center text-[12px] font-medium text-[#111111] hover:bg-[#F5F5F7] transition-colors">{isAdmin ? 'Office Settings' : 'Employees'}</Link>
+                </div>
+              )}
+            </Card>}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------------- Visitors list ----------------
+export function VisitorsPage() {
+  const [items, setItems] = useState(null);
+  const [meta, setMeta] = useState(null);
+  const [filters, setFilters] = useState({ search: '', status: '', date: todayISO(), gateId: '', department: '' });
+  const [gates, setGates] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [passToShow, setPassToShow] = useState(null);
+  const { toast, show } = useToast();
+  const [cancelTarget, setCancelTarget] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async (page = 1) => {
+    const params = { page, limit: 20 };
+    Object.entries(filters).forEach(([k, v]) => { if (v) params[k === 'date' ? 'date' : k] = v; });
+    try {
+      const { data } = await client.get('/visitors', { params });
+      setItems(data.data); setMeta(data.meta);
+    } catch (e) { show(apiErrorMessage(e, 'Could not load visitors'), 'error'); setItems([]); }
+  }, [filters, show]);
+  useEffect(() => { load(1); }, [load]);
+  useEffect(() => { fetchAll('/gates').then(setGates).catch(() => {}); }, []);
+
+  const cancel = async () => {
+    if (!cancelTarget) return; setBusy(true);
+    try { await client.patch(`/visitors/${cancelTarget._id}/cancel`); show('Invitation cancelled. Gate pass (if any) invalidated.'); setCancelTarget(null); load(meta?.page || 1); }
+    catch (e) { show(apiErrorMessage(e), 'error'); } finally { setBusy(false); }
+  };
+
+  const viewPass = async (inv) => {
+    try {
+      const { data } = await client.post(`/visitors/${inv._id}/regenerate-pass`);
+      setPassToShow({ ...data.data, invitation: inv });
+    } catch (e) { show(apiErrorMessage(e, 'Could not generate pass'), 'error'); }
+  };
+
+  return (
+    <div className="visitors-page">
+      <PageHeader title="Visitors" subtitle="Every invitation, request and visit across your company." actions={<Link to="/app/invitations/new"><Button><Plus className="h-4 w-4" /> New Invitation</Button></Link>} />
+      <Card className="visitor-filters p-4 mb-4">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-6 gap-3">
+          <div className="lg:col-span-2 relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
+            <Input aria-label="Search visitors" placeholder="Search name, phone, reference…" value={filters.search} onChange={(e) => setFilters({ ...filters, search: e.target.value })} className="!pl-9" />
+          </div>
+          <Input aria-label="Visit date" type="date" value={filters.date} onChange={(e) => setFilters({ ...filters, date: e.target.value })} />
+          <Select aria-label="Filter by status" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+            <option value="">All statuses</option>
+            {['pending_approval', 'approved', 'checked_in', 'checked_out', 'rejected', 'cancelled', 'expired'].map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+          </Select>
+          <Select aria-label="Filter by gate" value={filters.gateId} onChange={(e) => setFilters({ ...filters, gateId: e.target.value })}>
+            <option value="">All gates</option>
+            {gates.map((g) => <option key={g._id} value={g._id}>{g.gateName}</option>)}
+          </Select>
+          <Select aria-label="Filter by department" value={filters.department} onChange={(e) => setFilters({ ...filters, department: e.target.value })}>
+            <option value="">All departments</option>
+            {['Engineering', 'Human Resources', 'Sales', 'Finance', 'Operations', 'Security'].map((d) => <option key={d}>{d}</option>)}
+          </Select>
+        </div>
+      </Card>
+
+      <Card className="workspace-data-table">
+        {items === null ? <Spinner /> : items.length === 0 ? (
+          <EmptyState icon={Users} title="No visitors found" message="Try a different date or filter — or create a new invitation." action={<Link to="/app/invitations/new"><Button>New Invitation</Button></Link>} />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-[#F5F5F7] border-b border-[#E5E5E7]"><tr>
+                <th className={thCls}>Visitor</th><th className={thCls}>Reference</th><th className={thCls}>Host</th><th className={thCls}>Location / Gate</th><th className={thCls}>Date</th><th className={thCls}>Status</th><th className={thCls}>Actions</th>
+              </tr></thead>
+              <tbody className="divide-y divide-[#E5E5E7]">
+                {items.map((inv) => (
+                  <tr key={inv._id} className="hover:bg-[#F5F5F7] transition-colors">
+                    <td className={tdCls}><div className="font-medium text-[#111111]">{inv.visitorId?.fullName}</div><div className="text-[12px] text-[#6E6E73]">{inv.visitorId?.phone} · {inv.visitorId?.organization || '—'}</div></td>
+                    <td className={tdCls}><span className="font-mono text-[12px]">{inv.referenceId}</span><div className="text-[11px] text-[#6E6E73] capitalize">{inv.invitationSource?.replace(/_/g, ' ')}</div></td>
+                    <td className={tdCls}>{inv.hostUserId?.fullName}<div className="text-[12px] text-[#6E6E73]">{inv.department}</div></td>
+                    <td className={tdCls}>{inv.locationId?.locationName}<div className="text-[12px] text-[#6E6E73]">{inv.gateId?.gateName}</div></td>
+                    <td className={tdCls}>{fmtDate(inv.visitDate)}<div className="text-[12px] text-[#6E6E73]">{inv.expectedArrival}</div></td>
+                    <td className={tdCls}><Badge status={inv.approvalStatus} /></td>
+                    <td className={tdCls}>
+                      <div className="flex gap-1.5">
+                        <button onClick={() => setSelected(inv)} className="rounded-md border border-[#E5E5E7] bg-white p-1.5 text-[#111111] hover:bg-[#F5F5F7] transition-colors" title="View details"><Eye className="h-3.5 w-3.5" /></button>
+                        {inv.approvalStatus === 'approved' && <button onClick={() => viewPass(inv)} className="rounded-md border border-[#E5E5E7] bg-white p-1.5 text-[#111111] hover:bg-[#F5F5F7] transition-colors" title="View / reissue gate pass"><RefreshCw className="h-3.5 w-3.5" /></button>}
+                        {['pending_approval', 'approved', 'draft'].includes(inv.approvalStatus) && <button onClick={() => setCancelTarget(inv)} className="rounded-md border border-[#E5E5E7] bg-white p-1.5 text-[#991B1B] hover:bg-red-50 transition-colors" title="Cancel invitation"><Ban className="h-3.5 w-3.5" /></button>}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {meta && meta.totalPages > 1 && (
+          <div className="flex items-center justify-between border-t border-zinc-200 px-4 py-3 text-sm">
+            <span className="text-zinc-500">Page {meta.page} of {meta.totalPages} · {meta.total} record(s)</span>
+            <div className="flex gap-2">
+              <Button variant="secondary" disabled={meta.page <= 1} onClick={() => load(meta.page - 1)}>Previous</Button>
+              <Button variant="secondary" disabled={meta.page >= meta.totalPages} onClick={() => load(meta.page + 1)}>Next</Button>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      <Modal open={!!selected} onClose={() => setSelected(null)} title={selected ? `Visitor — ${selected.referenceId}` : ''} wide>
+        {selected && (
+          <div className="grid sm:grid-cols-2 gap-4 text-sm">
+            {[
+              ['Visitor', selected.visitorId?.fullName], ['Phone', selected.visitorId?.phone], ['Email', selected.visitorId?.email || '—'],
+              ['Organization', selected.visitorId?.organization || '—'], ['Vehicle', selected.visitorId?.vehicleNumber || '—'],
+              ['Host', selected.hostUserId?.fullName], ['Department', selected.department || '—'],
+              ['Location', selected.locationId?.locationName], ['Gate', selected.gateId?.gateName],
+              ['Visit date', fmtDate(selected.visitDate)], ['Arrival – Departure', `${selected.expectedArrival || '—'} – ${selected.expectedDeparture || '—'}`],
+              ['Purpose', selected.purpose || '—'],
+            ].map(([k, v]) => (
+              <div key={k} className="rounded-xl bg-zinc-50 px-3.5 py-2.5"><p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">{k}</p><p className="mt-0.5 font-medium text-zinc-900 break-words">{v}</p></div>
+            ))}
+            <div className="sm:col-span-2 flex items-center gap-3"><Badge status={selected.approvalStatus} />{selected.rejectionReason && <span className="text-rose-400">Reason: {selected.rejectionReason}</span>}</div>
+            {selected.log && (
+              <div className="sm:col-span-2 rounded-xl border border-zinc-200 p-3.5">
+                <p className="font-bold text-zinc-900 mb-1">Entry / exit log</p>
+                <p className="text-zinc-600">Check-in: {fmtDateTime(selected.log.checkInTime)} · Check-out: {selected.log.checkOutTime ? fmtDateTime(selected.log.checkOutTime) : 'Still inside'}</p>
+              </div>
+            )}
+            {selected.approvalStatus === 'approved' && <div className="sm:col-span-2"><Button onClick={() => { setSelected(null); viewPass(selected); }}><RefreshCw className="h-4 w-4" /> View / reissue OTP & QR pass</Button></div>}
+          </div>
+        )}
+      </Modal>
+
+      <GatePassModal pass={passToShow} onClose={() => setPassToShow(null)} />
+      <ConfirmModal open={!!cancelTarget} onClose={() => setCancelTarget(null)} onConfirm={cancel} loading={busy} danger title="Cancel this invitation?" message="The visitor’s OTP and QR pass (if issued) will be immediately invalidated. This cannot be undone." confirmLabel="Cancel invitation" />
+      <Toast toast={toast} />
+    </div>
+  );
+}
+
+export function GatePassModal({ pass, onClose }) {
+  const { toast, show } = useToast();
+  if (!pass) return null;
+  const inv = pass.invitation;
+  const isVisitor = inv.visitorId && typeof inv.visitorId === 'object' ? inv.visitorId : pass.visitor;
+  const copy = async (text, label) => { try { await navigator.clipboard.writeText(text); show(`${label} copied`); } catch { show('Copy failed — select and copy manually', 'error'); } };
+  return (
+    <Modal open onClose={onClose} title="Digital Gate Pass" wide>
+      <div className="print-area">
+        <div className="rounded-lg border border-[#111111] overflow-hidden bg-white">
+          <div className="bg-[#111111] text-white px-5 py-4 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-md bg-white/15"><ShieldCheck className="h-4 w-4" /></span>
+              <div><p className="text-[14px] font-semibold leading-tight">EntryMate</p><p className="font-mono text-[10px] tracking-[0.12em] text-[#A1A1AA]">DIGITAL GATE PASS</p></div>
+            </div>
+            <span className="font-mono text-[12px] border border-white/25 rounded px-2.5 py-1">{pass.referenceId || inv.referenceId}</span>
+          </div>
+          <div className="p-5 grid sm:grid-cols-[1fr_auto] gap-5">
+            <div className="text-[13px] space-y-3">
+              <div>
+                <p className="text-[20px] font-semibold text-[#111111] tracking-[-0.02em]">{isVisitor?.fullName || inv.visitorId?.fullName || 'Visitor'}</p>
+                <p className="text-[#6E6E73]">{isVisitor?.organization || ''} {isVisitor?.phone ? `· ${isVisitor.phone}` : ''}</p>
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2.5 pt-1">
+                <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#6E6E73]">Company location</span><span className="font-medium text-[#111111]">{inv.locationId?.locationName || '—'}</span></p>
+                <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#6E6E73]">Gate</span><span className="font-medium text-[#111111]">{inv.gateId?.gateName || '—'}</span></p>
+                <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#6E6E73]">Person to meet</span><span className="font-medium text-[#111111]">{inv.hostUserId?.fullName || pass.host?.fullName || '—'}</span></p>
+                <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#6E6E73]">Visit date</span><span className="font-medium text-[#111111]">{fmtDate(inv.visitDate)} {inv.expectedArrival}</span></p>
+                <p className="col-span-2"><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#6E6E73]">Purpose</span><span className="font-medium text-[#111111]">{inv.purpose || '—'}</span></p>
+              </div>
+              <div className="rounded-md bg-[#F5F5F7] border border-[#E5E5E7] px-5 py-4 text-center">
+                <p className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-[#6E6E73]">Show this OTP at the gate</p>
+                <p className="mt-1.5 font-mono text-[32px] font-semibold tracking-[0.28em] text-[#111111]">{pass.otp}</p>
+                <p className="mt-1 text-[11px] text-[#6E6E73]">Valid until {fmtDateTime(pass.otpExpiresAt)} · Single use</p>
+              </div>
+            </div>
+            <div className="flex flex-col items-center gap-2 justify-center">
+              <div className="rounded-md border border-[#E5E5E7] bg-white p-3">
+                <QRCode value={pass.qrToken} size={148} />
+              </div>
+              <p className="text-[11px] text-[#6E6E73] text-center max-w-[170px]">Ask the guard to scan this QR code — or enter the OTP</p>
+            </div>
+          </div>
+          <div className="border-t border-dashed border-[#D1D1D6] bg-[#F5F5F7] px-5 py-2.5 text-[11px] text-[#6E6E73] flex flex-wrap justify-between gap-2">
+            <span>Valid until {fmtDateTime(pass.validUntil)}</span><span>Do not share your OTP / QR with anyone.</span>
+          </div>
+        </div>
+      </div>
+      <div className="mt-4 flex flex-wrap gap-2 justify-end">
+        <Button variant="secondary" onClick={() => copy(pass.otp, 'OTP')}><Copy className="h-4 w-4" /> Copy OTP</Button>
+        <Button variant="secondary" onClick={() => copy(pass.qrToken, 'QR token')}><Copy className="h-4 w-4" /> Copy QR token</Button>
+        <Button variant="secondary" onClick={() => window.print()}><Printer className="h-4 w-4" /> Print</Button>
+        <Button onClick={onClose}>Done</Button>
+      </div>
+      <Toast toast={toast} />
+    </Modal>
+  );
+}
+
+// ---------------- Create invitation ----------------
+export function CreateInvitationPage() {
+  const { user } = useAuth();
+  const [locations, setLocations] = useState([]); const [gates, setGates] = useState([]); const [hosts, setHosts] = useState([]);
+  const [form, setForm] = useState({ visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', vehicleNumber: '', hostUserId: '', locationId: '', gateId: '', department: '', purpose: '', visitDate: todayISO(), expectedArrival: '', expectedDeparture: '', notes: '', approveImmediately: false });
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  const { toast, show } = useToast();
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    (async () => {
+      const [locs, us, gts] = await Promise.all([
+        fetchAll('/locations').catch(() => []),
+        fetchAll('/users').catch(() => []),
+        fetchAll('/gates').catch(() => []),
+      ]);
+      setLocations(locs);
+      setHosts(us.filter((u) => ['company_admin', 'hr_manager', 'employee'].includes(u.role) && u.status !== 'suspended'));
+      setGates(gts);
+      const active = locs.find((l) => l.activationStatus === 'active') || locs[0];
+      const activeGate = gts.find((x) => x.status === 'active');
+      setForm((f) => ({
+        ...f,
+        ...(active ? { locationId: active._id } : {}),
+        ...(activeGate ? { gateId: activeGate._id } : {}),
+        ...(user && ['company_admin', 'hr_manager', 'employee'].includes(user.role) ? { hostUserId: user._id } : {}),
+      }));
+    })();
+  }, [user]);
+
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+
+  const submit = async (e) => {
+    e.preventDefault(); setError(''); setBusy(true);
+    try {
+      const { data } = await client.post('/visitors/invitations', form);
+      setResult(data.data);
+      show(data.data.invitation.approvalStatus === 'approved' ? 'Invitation approved — gate pass issued!' : 'Invitation created. Approval requested from host.');
+    } catch (err) { setError(apiErrorMessage(err, 'Could not create invitation')); }
+    finally { setBusy(false); }
+  };
+
+  const activeGates = gates.filter((g) => g.status === 'active');
+
+  return (
+    <div className="invitation-page">
+      <PageHeader title="Create Visitor Invitation" subtitle="Pre-register a visitor. They’ll get a gate pass once approved." />
+      {result ? (
+        <Card className="p-6 sm:p-8 text-center">
+          <CheckCircle2 className="mx-auto h-14 w-14 text-zinc-900" />
+          <h3 className="mt-3 text-xl font-bold text-zinc-900">
+            {result.invitation.approvalStatus === 'approved' ? 'Invitation approved — pass issued below' : 'Invitation sent for approval'}
+          </h3>
+          <p className="mt-2 text-sm text-zinc-500">
+            Reference <b className="font-mono">{result.invitation.referenceId}</b>
+            {result.invitation.approvalStatus !== 'approved' && <> · The host has been notified. Once approved, the visitor gets the OTP & QR by email (you can also view/reissue it from Visitors).</>}
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Link to="/app/visitors"><Button variant="secondary">Go to Visitors</Button></Link>
+            <Button onClick={() => setResult(null)}>Create another</Button>
+          </div>
+          {result.gatePass && <div className="mt-6 text-left"><GatePassModal pass={{ ...result.gatePass, referenceId: result.invitation.referenceId, invitation: { ...result.invitation, visitorId: result.visitor, locationId: locations.find((l) => l._id === result.invitation.locationId), gateId: gates.find((g) => g._id === result.invitation.gateId), hostUserId: hosts.find((h) => h._id === result.invitation.hostUserId) } }} onClose={() => {}} /></div>}
+        </Card>
+      ) : (
+        <Card className="invitation-form-card p-5 sm:p-6">
+          <form onSubmit={submit} className="space-y-5">
+            {error && <div className="rounded-md bg-red-50 border border-red-200 px-4 py-3 text-[13px] font-medium text-[#991B1B]">{error}</div>}
+            {!activeGates.length && <div className="rounded-md bg-[#F5F5F7] border border-[#E5E5E7] px-4 py-3 text-[13px] text-[#111111]">No active gate yet. <Link className="font-semibold underline" to="/app/gates">Create &amp; activate a gate</Link> first (within your plan limit).</div>}
+            <div>
+              <h4 className="text-sm font-bold text-zinc-900 mb-3">Visitor details</h4>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <Field label="Full name" required><Input required value={form.visitorName} onChange={set('visitorName')} placeholder="Neha Sharma" /></Field>
+                <Field label="Mobile number" required><Input required value={form.visitorPhone} onChange={set('visitorPhone')} placeholder="+91 …" /></Field>
+                <Field label="Email"><Input type="email" value={form.visitorEmail} onChange={set('visitorEmail')} placeholder="visitor@example.com" /></Field>
+                <Field label="Organization"><Input value={form.visitorOrganization} onChange={set('visitorOrganization')} placeholder="ClientCorp Solutions" /></Field>
+                <Field label="Vehicle number"><Input value={form.vehicleNumber} onChange={set('vehicleNumber')} placeholder="GJ 05 AB 1234" /></Field>
+              </div>
+            </div>
+            <div className="border-t border-zinc-200 pt-5">
+              <h4 className="text-sm font-bold text-zinc-900 mb-3">Visit details</h4>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <Field label="Permitted entry gate" required>
+                  <Select required value={form.gateId} onChange={set('gateId')}>
+                    <option value="">Select gate…</option>
+                    {gates.map((g) => <option key={g._id} value={g._id} disabled={g.status !== 'active'}>{g.gateName}{g.status !== 'active' ? ' (inactive)' : ''}</option>)}
+                  </Select>
+                </Field>
+                <Field label="Person to meet (host)" required>
+                  <Select required value={form.hostUserId} onChange={set('hostUserId')}>
+                    <option value="">Select employee…</option>
+                    {hosts.map((h) => <option key={h._id} value={h._id}>{h.fullName}{h.department ? ` — ${h.department}` : ''}</option>)}
+                  </Select>
+                </Field>
+                <Field label="Department">
+                  <Input value={form.department} onChange={set('department')} placeholder="Engineering" list="depts" />
+                  <datalist id="depts">{['Engineering', 'Human Resources', 'Sales', 'Finance', 'Operations'].map((d) => <option key={d} value={d} />)}</datalist>
+                </Field>
+                <Field label="Visit date" required><Input type="date" required value={form.visitDate} onChange={set('visitDate')} /></Field>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label="Expected arrival"><Input value={form.expectedArrival} onChange={set('expectedArrival')} placeholder="10:30 AM" /></Field>
+                  <Field label="Expected departure"><Input value={form.expectedDeparture} onChange={set('expectedDeparture')} placeholder="12:00 PM" /></Field>
+                </div>
+                <div className="sm:col-span-2"><Field label="Purpose of visit"><Textarea value={form.purpose} onChange={set('purpose')} placeholder="Project kickoff meeting…" /></Field></div>
+              </div>
+            </div>
+            {['company_admin', 'hr_manager'].includes(user?.role) && (
+              <label className="flex items-center gap-3 rounded-md border border-[#E5E5E7] bg-[#F5F5F7] px-4 py-3 cursor-pointer">
+                <input type="checkbox" checked={form.approveImmediately} onChange={set('approveImmediately')} className="h-4 w-4 accent-[#111111]" />
+                <span className="text-[13px] text-[#111111]"><b>Approve immediately &amp; issue gate pass</b> <span className="text-[#6E6E73]">(skips the approval step — you’re HR/Admin)</span></span>
+              </label>
+            )}
+            <div className="flex flex-wrap gap-2 justify-end">
+              <Button type="button" variant="secondary" onClick={() => navigate('/app/visitors')}>Cancel</Button>
+              <Button type="submit" loading={busy} disabled={!activeGates.length}>Send invitation</Button>
+            </div>
+          </form>
+        </Card>
+      )}
+      <Toast toast={toast} />
+    </div>
+  );
+}
+
+const REG_LINK_STORAGE_KEY = 'entrymate_reg_link_urls';
+function readSavedLinkUrls() {
+  try { return JSON.parse(localStorage.getItem(REG_LINK_STORAGE_KEY) || '{}'); }
+  catch { return {}; }
+}
+function saveLinkUrl(id, url) {
+  if (!id || !url) return;
+  try {
+    const next = { ...readSavedLinkUrls(), [id]: url };
+    localStorage.setItem(REG_LINK_STORAGE_KEY, JSON.stringify(next));
+  } catch {}
+}
+
+// ---------------- Registration links ----------------
+export function RegistrationLinksPage() {
+  const [links, setLinks] = useState(null);
+  const [meta, setMeta] = useState(null);
+  const [page, setPage] = useState(1);
+  const [draftFilters, setDraftFilters] = useState({ approver: '', createdDate: '' });
+  const [filters, setFilters] = useState({ approver: '', createdDate: '' });
+  const [savedUrls, setSavedUrls] = useState(() => readSavedLinkUrls());
+  const [users, setUsers] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ linkName: '', locationId: '', assignedApprover: '', hostUserId: '', department: '', expiresInDays: 7, maxSubmissions: 1 });
+  const [created, setCreated] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const { toast, show } = useToast();
+  const [revokeTarget, setRevokeTarget] = useState(null);
+  const [detailsId, setDetailsId] = useState(null);
+
+  const load = useCallback(async () => {
+    try {
+      const params = { page, limit: 20 };
+      Object.entries(filters).forEach(([key, value]) => { if (value) params[key] = value; });
+      const { data } = await client.get('/registration-links', { params });
+      setLinks(data.data); setMeta(data.meta);
+    } catch (e) { show(apiErrorMessage(e), 'error'); setLinks([]); setMeta(null); }
+  }, [show, page, filters]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    fetchAll('/locations').then((locs) => {
+      const a = locs.find((l) => l.activationStatus === 'active') || locs[0];
+      if (a) setForm((f) => ({ ...f, locationId: a._id }));
+    }).catch(() => {});
+    fetchAll('/users').then((us) => setUsers(us.filter((u) => u.status !== 'suspended'))).catch(() => {});
+  }, []);
+  const set = (k) => (e) => setForm({ ...form, [k]: ['expiresInDays', 'maxSubmissions'].includes(k) ? Number(e.target.value) : e.target.value });
+
+  const create = async (e) => {
+    e.preventDefault(); setBusy(true);
+    try {
+      const payload = { ...form, hostUserId: form.hostUserId || form.assignedApprover };
+      const { data } = await client.post('/registration-links', payload);
+      if (data?.data?._id && data?.data?.url) {
+        saveLinkUrl(data.data._id, data.data.url);
+        setSavedUrls(readSavedLinkUrls());
+      }
+      setCreated(data.data); setOpen(false); load(); show('Registration link generated. Share the URL with your visitor.');
+    } catch (err) { show(apiErrorMessage(err, 'Could not generate link'), 'error'); }
+    finally { setBusy(false); }
+  };
+  const revoke = async () => {
+    if (!revokeTarget) return; setBusy(true);
+    try { await client.delete(`/registration-links/${revokeTarget._id}`); show('Link revoked'); setRevokeTarget(null); load(); }
+    catch (e) { show(apiErrorMessage(e), 'error'); } finally { setBusy(false); }
+  };
+  const copyLink = async (url) => { try { await navigator.clipboard.writeText(url); show('Link copied'); } catch { show(url, 'error'); } };
+
+  const approvers = users.filter((u) => ['company_admin', 'hr_manager', 'employee'].includes(u.role));
+  const hasFilters = Object.values(filters).some(Boolean);
+  const applyFilters = (e) => {
+    e.preventDefault();
+    setPage(1);
+    setFilters({ ...draftFilters, approver: draftFilters.approver.trim() });
+  };
+  const clearFilters = () => {
+    const empty = { approver: '', createdDate: '' };
+    setDraftFilters(empty); setFilters(empty); setPage(1);
+  };
+
+  return (
+    <div className="registration-links-page">
+      <PageHeader title="Registration Links" subtitle="Share a secure link — visitors register themselves, you approve before entry." actions={<Button onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> Generate Link</Button>} />
+      <Card className="p-4 mb-4">
+        <form onSubmit={applyFilters} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:items-end">
+          <Field label="Approver name">
+            <Input placeholder="Search by name" value={draftFilters.approver} maxLength={100}
+              onChange={(e) => setDraftFilters({ ...draftFilters, approver: e.target.value })} />
+          </Field>
+          <Field label="Created date">
+            <Input type="date" value={draftFilters.createdDate}
+              onChange={(e) => setDraftFilters({ ...draftFilters, createdDate: e.target.value })} />
+          </Field>
+          <div className="flex gap-2">
+            <Button type="submit"><Search className="h-4 w-4" /> Search</Button>
+            <Button type="button" variant="secondary" onClick={clearFilters}>Clear</Button>
+          </div>
+        </form>
+        <p className="mt-2 text-xs text-zinc-500">Creation dates use UTC.</p>
+      </Card>
+      {created && (
+        <Card className="registration-notice p-5 mb-4 border-zinc-300 bg-zinc-100">
+          <p className="flex items-center gap-2 font-bold text-zinc-900"><CheckCircle2 className="h-5 w-5 text-zinc-900" /> Link generated — share it now (shown once)</p>
+          <div className="mt-3 flex flex-col sm:flex-row gap-2">
+            <Input readOnly value={created.url} onFocus={(e) => e.target.select()} className="font-mono text-xs flex-1" />
+            <Button onClick={() => copyLink(created.url)}><Copy className="h-4 w-4" /> Copy link</Button>
+            <a href={created.url} target="_blank" rel="noreferrer"><Button variant="secondary">Open form</Button></a>
+          </div>
+          <p className="mt-2 text-xs text-zinc-500">Expires {fmtDate(created.expiresAt)} · Max {created.maxSubmissions} submission(s). The visitor still needs your approval before they can enter.</p>
+        </Card>
+      )}
+      <Card className="workspace-data-table">
+        {links === null ? <Spinner /> : links.length === 0 && hasFilters ? (
+          <EmptyState icon={Search} title="No matching links" message="Try another approver or created date." action={<Button variant="secondary" onClick={clearFilters}>Clear filters</Button>} />
+        ) : links.length === 0 ? (
+          <EmptyState icon={Link2} title="No registration links yet" message="Generate a link and share it on WhatsApp/email — the visitor fills a short form and you approve from the dashboard." action={<Button onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> Generate Link</Button>} />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-[#F5F5F7] border-b border-[#E5E5E7]"><tr><th className={thCls}>Link</th><th className={thCls}>Approver</th><th className={thCls}>Expires</th><th className={thCls}>Submissions</th><th className={thCls}>Status</th><th className={thCls}>Actions</th></tr></thead>
+              <tbody className="divide-y divide-[#E5E5E7]">
+                {links.map((l) => {
+                  const isExpired = l.expiresAt ? new Date(l.expiresAt) <= new Date() : false;
+                  const isActive = (l.effectiveStatus || l.status) === 'active' && !isExpired;
+                  return (
+                  <tr key={l._id} className="hover:bg-[#F5F5F7] transition-colors">
+                    <td className={tdCls}><div className="font-medium text-[#111111]">{l.linkName || 'Visitor registration'}</div><div className="text-[12px] text-[#6E6E73]">Created {fmtDate(l.createdAt)}</div></td>
+                    <td className={tdCls}>{l.assignedApprover?.fullName}</td>
+                    <td className={tdCls}>{fmtDate(l.expiresAt)}</td>
+                    <td className={tdCls}><span className="tabular-nums">{l.submissionCount} / {l.maxSubmissions}</span></td>
+                    <td className={tdCls}><Badge status={l.effectiveStatus || l.status} /></td>
+                    <td className={tdCls}>
+                      <div className="flex gap-1.5">
+                        <button onClick={() => setDetailsId(l._id)} className="rounded-md border border-[#E5E5E7] bg-white p-1.5 text-[#111111] hover:bg-[#F5F5F7]" title="View link details and submissions" aria-label="View link details and submissions">
+                          <Eye className="h-3.5 w-3.5" />
+                        </button>
+                        {isActive && (
+                          <button
+                            onClick={() => {
+                              const url = l.url || (l.token ? `${window.location.origin}/register-visitor.html?token=${l.token}` : '') || savedUrls[l._id] || '';
+                              if (url) copyLink(url);
+                              else show('This link was created before row-copy was enabled — generate a new link to copy.', 'error');
+                            }}
+                            className="rounded-md border border-[#E5E5E7] bg-white p-1.5 text-[#111111] hover:bg-[#F5F5F7] transition-colors"
+                            title="Copy registration link"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {isActive && <button onClick={() => setRevokeTarget(l)} className="rounded-md border border-[#E5E5E7] bg-white p-1.5 text-[#991B1B] hover:bg-red-50 transition-colors" title="Revoke link"><Trash2 className="h-3.5 w-3.5" /></button>}
+                      </div>
+                    </td>
+                  </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {meta && meta.totalPages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 p-4 text-sm">
+            <span className="text-zinc-600">Page {meta.page} of {meta.totalPages} · {meta.total} links</span>
+            <div className="flex gap-2">
+              <Button variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</Button>
+              <Button variant="secondary" disabled={page >= meta.totalPages} onClick={() => setPage((p) => p + 1)}>Next</Button>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      <Modal open={open} onClose={() => setOpen(false)} title="Generate Registration Link">
+        <form onSubmit={create} className="space-y-4">
+          <Field label="Link name"><Input value={form.linkName} onChange={set('linkName')} placeholder="e.g. Vendor visits" /></Field>
+          <Field label="Assigned approver" required hint="Approves every registration from this link">
+            <Select required value={form.assignedApprover} onChange={set('assignedApprover')}>
+              <option value="">Select approver…</option>
+              {approvers.map((u) => <option key={u._id} value={u._id}>{u.fullName} — {u.role.replace(/_/g, ' ')}</option>)}
+            </Select>
+          </Field>
+          <Field label="Meeting host (optional)"><Select value={form.hostUserId} onChange={set('hostUserId')}><option value="">Same as approver</option>{approvers.map((u) => <option key={u._id} value={u._id}>{u.fullName}</option>)}</Select></Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Expires in (days)" required><Input type="number" min="1" max="90" required value={form.expiresInDays} onChange={set('expiresInDays')} /></Field>
+            <Field label="Max submissions" required hint="1 = single-use (recommended)"><Input type="number" min="1" max="1000" required value={form.maxSubmissions} onChange={set('maxSubmissions')} /></Field>
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <Button type="button" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="submit" loading={busy}>Generate link</Button>
+          </div>
+        </form>
+      </Modal>
+      <ConfirmModal open={!!revokeTarget} onClose={() => setRevokeTarget(null)} onConfirm={revoke} loading={busy} danger title="Revoke this link?" message="The registration URL will stop working immediately. Already-submitted requests are unaffected." confirmLabel="Revoke link" />
+      {detailsId && <LinkDetailsModal id={detailsId} onClose={() => setDetailsId(null)} />}
+      <Toast toast={toast} />
+    </div>
+  );
+}
+
+// ---------------- Approvals ----------------
+export function ApprovalsPage() {
+  const [items, setItems] = useState(null);
+  const [issuedPass, setIssuedPass] = useState(null);
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const { toast, show } = useToast();
+  const load = useCallback(async () => {
+    try { setItems(await fetchAll('/approvals/pending')); }
+    catch (e) { show(apiErrorMessage(e), 'error'); setItems([]); }
+  }, [show]);
+  useEffect(() => { load(); }, [load]);
+
+  const approve = async (inv) => {
+    setBusy(true);
+    try {
+      const { data } = await client.post(`/approvals/${inv._id}/approve`);
+      show(`Approved ${inv.visitorId?.fullName}. Gate pass issued.`);
+      setIssuedPass({ ...data.data.gatePass, referenceId: inv.referenceId, invitation: inv });
+      load();
+    } catch (e) { show(apiErrorMessage(e, 'Could not approve'), 'error'); }
+    finally { setBusy(false); }
+  };
+  const reject = async () => {
+    if (!rejectTarget) return; setBusy(true);
+    try { await client.post(`/approvals/${rejectTarget._id}/reject`, { reason }); show('Request rejected.'); setRejectTarget(null); setReason(''); load(); }
+    catch (e) { show(apiErrorMessage(e), 'error'); } finally { setBusy(false); }
+  };
+
+  return (
+    <div>
+      <PageHeader title="Approvals" subtitle="Pending visitor requests awaiting your decision." actions={<Button variant="secondary" onClick={load}><RefreshCw className="h-4 w-4" /> Refresh</Button>} />
+      <Card>
+        {items === null ? <Spinner /> : items.length === 0 ? (
+          <EmptyState icon={CheckCircle2} title="All caught up" message="No pending approvals. New self-registrations and walk-ins will appear here." />
+        ) : (
+          <div className="divide-y divide-zinc-200">
+            {items.map((inv) => (
+              <div key={inv._id} className="p-4 sm:p-5 flex flex-col lg:flex-row gap-4">
+                <div className="flex gap-3 flex-1 min-w-0">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#E5E5E7] bg-[#F5F5F7] text-[#111111] font-medium text-[12px]">
+                    {(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
+                  </span>
+                  <div className="min-w-0 text-[13px]">
+                    <p className="font-semibold text-[#111111]">{inv.visitorId?.fullName} <span className="font-normal text-[#6E6E73]">· {inv.visitorId?.organization || 'Independent visitor'}</span></p>
+                    <p className="text-[#6E6E73] flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
+                      <span className="inline-flex items-center gap-1"><Phone className="h-3.5 w-3.5" />{inv.visitorId?.phone}</span>
+                      {inv.visitorId?.email && <span className="inline-flex items-center gap-1"><Mail className="h-3.5 w-3.5" />{inv.visitorId.email}</span>}
+                      <span className="inline-flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{fmtDate(inv.visitDate)} {inv.expectedArrival}</span>
+                    </p>
+                    <p className="text-[#111111] mt-1"><span className="text-[#6E6E73]">Purpose:</span> {inv.purpose || '—'} · <span className="text-[#6E6E73]">Host:</span> {inv.hostUserId?.fullName} · <span className="text-[#6E6E73]">Where:</span> {inv.locationId?.locationName} / {inv.gateId?.gateName}</p>
+                    <p className="text-[11px] text-[#6E6E73] mt-1 font-mono">{inv.referenceId} · via {inv.invitationSource?.replace(/_/g, ' ')}{inv.invitationSource === 'walk_in' ? ' (waiting at the gate)' : ''}</p>
+                  </div>
+                </div>
+                <div className="flex lg:flex-col gap-2 shrink-0">
+                  <Button loading={busy} onClick={() => approve(inv)} className="flex-1 lg:flex-none"><Check className="h-4 w-4" /> Approve</Button>
+                  <Button variant="danger" onClick={() => setRejectTarget(inv)} className="flex-1 lg:flex-none"><XCircle className="h-4 w-4" /> Reject</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
+      <GatePassModal pass={issuedPass} onClose={() => setIssuedPass(null)} />
+      <Modal open={!!rejectTarget} onClose={() => setRejectTarget(null)} title="Reject this request?">
+        <p className="text-sm text-zinc-600">The visitor will be notified by email. No gate pass will be issued.</p>
+        <div className="mt-4"><Field label="Reason (optional)"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Wrong date — please re-register" /></Field></div>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setRejectTarget(null)}>Back</Button>
+          <Button variant="danger" loading={busy} onClick={reject}>Reject request</Button>
+        </div>
+      </Modal>
+      <Toast toast={toast} />
+    </div>
+  );
+}
