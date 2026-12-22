@@ -45,6 +45,10 @@ export function CompanyDashboard() {
   const [date, setDate] = useState('');
   const [exitTarget, setExitTarget] = useState(null);
   const [exiting, setExiting] = useState(false);
+  const [approvalBusyId, setApprovalBusyId] = useState('');
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [issuedPass, setIssuedPass] = useState(null);
   const { toast, show } = useToast();
   const isAdmin = user?.role === 'company_admin';
   const isManager = isHrOrManager(user?.role);
@@ -75,6 +79,46 @@ export function CompanyDashboard() {
       setExiting(false);
     }
   };
+
+  const quickApprove = async (inv) => {
+    setApprovalBusyId(inv._id);
+    try {
+      const gateId = inv.gateId?._id || inv.gateId;
+      const { data: res } = await client.post(`/approvals/${inv._id}/approve`, gateId ? { gateId } : {});
+      show(`Approved ${inv.visitorId?.fullName || inv.referenceId}. Gate pass issued.`);
+      setIssuedPass({ ...res.data.gatePass, referenceId: inv.referenceId, invitation: inv });
+      load();
+    } catch (e) {
+      show(apiErrorMessage(e, 'Could not approve request'), 'error');
+    } finally {
+      setApprovalBusyId('');
+    }
+  };
+
+  const quickReject = async () => {
+    if (!rejectTarget) return;
+    setApprovalBusyId(rejectTarget._id);
+    try {
+      await client.post(`/approvals/${rejectTarget._id}/reject`, { reason: rejectReason });
+      show('Request rejected.');
+      setRejectTarget(null);
+      setRejectReason('');
+      load();
+    } catch (e) {
+      show(apiErrorMessage(e, 'Could not reject request'), 'error');
+    } finally {
+      setApprovalBusyId('');
+    }
+  };
+
+  const viewExpectedPass = async (inv) => {
+    try {
+      const { data: res } = await client.post(`/visitors/${inv._id}/regenerate-pass`);
+      setIssuedPass({ ...res.data, invitation: inv });
+    } catch (e) {
+      show(apiErrorMessage(e, 'Could not load gate pass'), 'error');
+    }
+  };
   return (
     <div className="company-dashboard role-dashboard">
       <div className="dashboard-heading">
@@ -99,64 +143,195 @@ export function CompanyDashboard() {
             <StatCard animated icon={Hourglass} label="Pending approvals" value={data.pendingApprovals} sub="Awaiting review" />
           </div>
 
-          <Card className="mt-5 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE5EE]">
-              <div>
-                <h3 className="text-[15px] font-semibold text-[#243B5A] flex items-center gap-2">
-                  Currently in meeting (Inside)
-                  <span className="inline-flex items-center justify-center rounded-full bg-[#F3F6F9] border border-[#DCE5EE] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#243B5A]">
-                    {data.currentlyInside}
-                  </span>
-                </h3>
-                <p className="text-[12px] text-[#52647A]">
-                  {isAdmin
-                    ? 'Visitors currently on premises. You can end any meeting to mark them checked out.'
-                    : 'Your visitors currently inside. End a meeting when they leave.'}
-                </p>
+          <div className="mt-5 grid gap-4 lg:grid-cols-2">
+            <Card className="p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE5EE]">
+                <div>
+                  <h3 className="text-[15px] font-semibold text-[#243B5A] flex items-center gap-2">
+                    Currently in meeting (Inside)
+                    <span className="inline-flex items-center justify-center rounded-full bg-[#F3F6F9] border border-[#DCE5EE] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#243B5A]">
+                      {data.currentlyInside}
+                    </span>
+                  </h3>
+                  <p className="text-[12px] text-[#52647A]">
+                    {isAdmin ? 'End any meeting to mark the visitor checked out.' : 'Your visitors currently inside.'}
+                  </p>
+                </div>
+                <Link to="/app/visitors?status=checked_in" className="text-[12px] font-medium text-[#416B95] hover:underline">
+                  View all
+                </Link>
               </div>
-              <Link to="/app/visitors?status=checked_in" className="text-[12px] font-medium text-[#416B95] hover:underline">
-                View all visitors
-              </Link>
-            </div>
-            {data.insideVisitors?.length ? (
-              <div className="divide-y divide-[#DCE5EE]">
-                {data.insideVisitors.map((log) => {
-                  const inv = log.invitation;
-                  const host = inv?.hostUserId;
-                  const isOwnMeeting = host?._id && user?._id && String(host._id) === String(user._id);
-                  return (
-                    <div key={log._id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+              {data.insideVisitors?.length ? (
+                <div className="divide-y divide-[#DCE5EE]">
+                  {data.insideVisitors.map((log) => {
+                    const inv = log.invitation;
+                    const host = inv?.hostUserId;
+                    const isOwnMeeting = host?._id && user?._id && String(host._id) === String(user._id);
+                    return (
+                      <div key={log._id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          {log.visitorId?.photograph ? (
+                            <img src={log.visitorId.photograph} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover border border-[#DCE5EE]" />
+                          ) : (
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] text-[11px] font-medium">
+                              {(log.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-semibold text-[#243B5A] truncate">
+                              {log.visitorId?.fullName}
+                              {log.visitorId?.organization && <span className="font-normal text-[#52647A]"> · {log.visitorId.organization}</span>}
+                            </p>
+                            <p className="text-[12px] text-[#52647A] truncate">
+                              {isOwnMeeting ? 'Your meeting' : `Meets ${host?.fullName || '—'}`}
+                              {inv?.purpose ? ` · ${inv.purpose}` : ''}
+                            </p>
+                            <p className="text-[11px] text-[#52647A] flex flex-wrap items-center gap-x-2 mt-0.5">
+                              <span className="font-medium text-[#243B5A]">{durationMins(log.checkInTime)}</span>
+                              {log.entryGateId?.gateName && <span>· {log.entryGateId.gateName}</span>}
+                              {inv?.referenceId && <span className="font-mono">· {inv.referenceId}</span>}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {log.canExit ? (
+                            <Button variant="secondary" className="!px-2.5 !py-1.5 !text-[12px]" onClick={() => setExitTarget(log)}>
+                              <LogOutIcon className="h-3.5 w-3.5" /> Exit visitor
+                            </Button>
+                          ) : (
+                            <Badge status="checked_in">Inside</Badge>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="py-6 text-center text-[13px] text-[#52647A]">
+                  No visitors currently inside.
+                </p>
+              )}
+            </Card>
+
+            <Card className="p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE5EE]">
+                <div>
+                  <h3 className="text-[15px] font-semibold text-[#243B5A] flex items-center gap-2">
+                    Pending approvals
+                    <span className="inline-flex items-center justify-center rounded-full bg-[#F3F6F9] border border-[#DCE5EE] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#243B5A]">
+                      {data.pendingApprovals}
+                    </span>
+                  </h3>
+                  <p className="text-[12px] text-[#52647A]">Walk-ins &amp; self-registrations awaiting review.</p>
+                </div>
+                <Link to="/app/approvals" className="text-[12px] font-medium text-[#416B95] hover:underline">
+                  Open queue
+                </Link>
+              </div>
+              {data.pendingApprovalList?.length ? (
+                <div className="divide-y divide-[#DCE5EE]">
+                  {data.pendingApprovalList.map((inv) => (
+                    <div key={inv._id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                       <div className="flex items-center gap-3 min-w-0 flex-1">
-                        {log.visitorId?.photograph ? (
-                          <img src={log.visitorId.photograph} alt="" className="h-10 w-10 shrink-0 rounded-md object-cover border border-[#DCE5EE]" />
+                        {inv.visitorId?.photograph ? (
+                          <img src={inv.visitorId.photograph} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover border border-[#DCE5EE]" />
                         ) : (
-                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] text-[12px] font-medium">
-                            {(log.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] text-[11px] font-medium">
+                            {(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
                           </span>
                         )}
                         <div className="min-w-0">
                           <p className="text-[13px] font-semibold text-[#243B5A] truncate">
-                            {log.visitorId?.fullName}
-                            {log.visitorId?.organization && <span className="font-normal text-[#52647A]"> · {log.visitorId.organization}</span>}
+                            {inv.visitorId?.fullName}
+                            {inv.visitorId?.organization && <span className="font-normal text-[#52647A]"> · {inv.visitorId.organization}</span>}
                           </p>
                           <p className="text-[12px] text-[#52647A] truncate">
-                            {isOwnMeeting ? 'Your meeting' : `Meeting with ${host?.fullName || '—'}`}
-                            {inv?.purpose ? ` · ${inv.purpose}` : ''}
+                            Meets {inv.hostUserId?.fullName || '—'} · {fmtDate(inv.visitDate)} {inv.expectedArrival}
                           </p>
-                          <p className="text-[11px] text-[#52647A] flex flex-wrap items-center gap-x-2.5 mt-0.5">
-                            <span className="font-medium text-[#243B5A]">{durationMins(log.checkInTime)}</span>
-                            <span>In {fmtDateTime(log.checkInTime)}</span>
-                            {log.entryGateId?.gateName && <span>{log.entryGateId.gateName}</span>}
-                            {inv?.referenceId && <span className="font-mono">{inv.referenceId}</span>}
+                          <p className="text-[11px] text-[#52647A] flex flex-wrap items-center gap-x-2 mt-0.5">
+                            <span className="font-mono">{inv.referenceId}</span>
+                            <span className="capitalize">· {inv.invitationSource?.replace(/_/g, ' ')}</span>
+                            {inv.gateId?.gateName && <span>· {inv.gateId.gateName}</span>}
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <Badge status="checked_in">Inside</Badge>
-                        {log.canExit && (
-                          <Button variant="secondary" onClick={() => setExitTarget(log)}>
-                            <LogOutIcon className="h-3.5 w-3.5" /> Exit visitor
+                      {inv.canAction ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Button
+                            className="!px-2.5 !py-1.5 !text-[12px]"
+                            loading={approvalBusyId === inv._id}
+                            disabled={!!approvalBusyId}
+                            onClick={() => quickApprove(inv)}
+                          >
+                            <Check className="h-3.5 w-3.5" /> Approve
                           </Button>
+                          <Button
+                            variant="danger"
+                            className="!px-2.5 !py-1.5 !text-[12px]"
+                            disabled={!!approvalBusyId}
+                            onClick={() => { setRejectTarget(inv); setRejectReason(''); }}
+                          >
+                            <XCircle className="h-3.5 w-3.5" /> Reject
+                          </Button>
+                        </div>
+                      ) : (
+                        <Badge status="pending_approval" />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="py-6 text-center text-[13px] text-[#52647A]">
+                  All caught up — no pending approvals.
+                </p>
+              )}
+            </Card>
+          </div>
+
+          <Card className="mt-4 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE5EE]">
+              <div>
+                <h3 className="text-[15px] font-semibold text-[#243B5A] flex items-center gap-2">
+                  {date ? `Expected on ${fmtDate(date)}` : 'Expected today'}
+                  <span className="inline-flex items-center justify-center rounded-full bg-[#F3F6F9] border border-[#DCE5EE] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#243B5A]">
+                    {data.expectedTodayCount ?? data.expectedTodayList?.length ?? 0}
+                  </span>
+                </h3>
+                <p className="text-[12px] text-[#52647A]">Approved visitors scheduled to arrive {date ? 'on the selected date' : 'today'}.</p>
+              </div>
+              <Link to="/app/visitors?status=approved" className="text-[12px] font-medium text-[#416B95] hover:underline">
+                View all approved
+              </Link>
+            </div>
+            {data.expectedTodayList?.length ? (
+              <div className="mt-3 grid gap-3 md:grid-cols-2">
+                {data.expectedTodayList.map((inv) => {
+                  const hostId = inv.hostUserId?._id || inv.hostUserId;
+                  const canViewPass = isAdmin || (hostId && user?._id && String(hostId) === String(user._id)) || (isManager && inv.createdBy && String(inv.createdBy) === String(user._id));
+                  return (
+                    <div key={inv._id} className="flex items-center justify-between gap-3 rounded-lg border border-[#DCE5EE] bg-[#F3F6F9]/60 px-3.5 py-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-white text-[#243B5A] text-[11px] font-semibold">
+                          {(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-semibold text-[#243B5A] truncate">
+                            {inv.visitorId?.fullName}
+                            {inv.visitorId?.organization && <span className="font-normal text-[#52647A]"> · {inv.visitorId.organization}</span>}
+                          </p>
+                          <p className="text-[12px] text-[#52647A] truncate">
+                            {inv.expectedArrival || 'Anytime'} · Meets {inv.hostUserId?.fullName || '—'} · {inv.gateId?.gateName || 'Gate'}
+                          </p>
+                          <p className="text-[11px] font-mono text-[#52647A]">{inv.referenceId}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {canViewPass ? (
+                          <Button variant="secondary" className="!px-2.5 !py-1.5 !text-[12px]" onClick={() => viewExpectedPass(inv)}>
+                            <RefreshCw className="h-3.5 w-3.5" /> Pass
+                          </Button>
+                        ) : (
+                          <Badge status="approved" />
                         )}
                       </div>
                     </div>
@@ -165,7 +340,7 @@ export function CompanyDashboard() {
               </div>
             ) : (
               <p className="py-5 text-center text-[13px] text-[#52647A]">
-                No visitors are currently in a meeting inside the premises.
+                No approved visitors expected {date ? 'on this date' : 'today'}.
               </p>
             )}
           </Card>
@@ -248,6 +423,15 @@ export function CompanyDashboard() {
         message={`Mark ${exitTarget?.visitorId?.fullName || 'this visitor'} (${exitTarget?.invitation?.referenceId || ''}) as checked out and end the meeting now?`}
         confirmLabel="Confirm exit"
       />
+      <Modal open={!!rejectTarget} onClose={() => setRejectTarget(null)} title="Reject this request?">
+        <p className="text-sm text-zinc-600">The visitor will be notified by email. No gate pass will be issued.</p>
+        <div className="mt-4"><Field label="Reason (optional)"><Textarea value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="e.g. Wrong date — please re-register" /></Field></div>
+        <div className="mt-5 flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setRejectTarget(null)}>Back</Button>
+          <Button variant="danger" loading={!!rejectTarget && approvalBusyId === rejectTarget._id} onClick={quickReject}>Reject request</Button>
+        </div>
+      </Modal>
+      <GatePassModal pass={issuedPass} onClose={() => setIssuedPass(null)} />
       <Toast toast={toast} />
     </div>
   );

@@ -102,7 +102,19 @@ const companyDashboard = asyncHandler(async (req, res) => {
         visitorInvitationId: { $in: await VisitorInvitation.find(base).distinct('_id') },
       };
 
-  const [todayTotal, expected, inside, insideLogs, checkedOut, pending, activeLocations, activeGates, recent, locations, gates] = await Promise.all([
+  const expectedRange = req.query.date
+    ? { $gte: startOfDay(new Date(req.query.date)), $lte: endOfDay(new Date(req.query.date)) }
+    : { $gte: startOfDay(), $lte: endOfDay() };
+  const expectedTodayMatch = { ...base, approvalStatus: 'approved', visitDate: expectedRange };
+  if (req.query.locationId) expectedTodayMatch.locationId = req.query.locationId;
+  if (req.query.gateId) expectedTodayMatch.gateId = req.query.gateId;
+  if (isAdminWide && req.query.department) expectedTodayMatch.department = req.query.department;
+
+  const [
+    todayTotal, expected, inside, insideLogs, checkedOut, pending,
+    pendingApprovalLogs, expectedTodayCount, expectedTodayList,
+    activeLocations, activeGates, recent, locations, gates,
+  ] = await Promise.all([
     VisitorInvitation.countDocuments(match),
     VisitorInvitation.countDocuments({ ...match, approvalStatus: 'approved' }),
     VisitorLog.countDocuments(insideFilter),
@@ -120,6 +132,23 @@ const companyDashboard = asyncHandler(async (req, res) => {
       .lean(),
     VisitorInvitation.countDocuments({ ...base, ...dateMatch, approvalStatus: 'checked_out' }),
     VisitorInvitation.countDocuments({ ...base, approvalStatus: 'pending_approval' }),
+    VisitorInvitation.find({ ...base, approvalStatus: 'pending_approval' })
+      .sort({ createdAt: -1 })
+      .limit(10)
+      .populate('visitorId', 'fullName phone email organization vehicleNumber photograph')
+      .populate('hostUserId', 'fullName department')
+      .populate('locationId', 'locationName')
+      .populate('gateId', 'gateName')
+      .lean(),
+    VisitorInvitation.countDocuments(expectedTodayMatch),
+    VisitorInvitation.find(expectedTodayMatch)
+      .sort({ expectedArrival: 1, createdAt: 1 })
+      .limit(15)
+      .populate('visitorId', 'fullName phone email organization vehicleNumber photograph')
+      .populate('hostUserId', 'fullName department')
+      .populate('locationId', 'locationName')
+      .populate('gateId', 'gateName')
+      .lean(),
     Location.countDocuments({ companyId: req.companyId, activationStatus: 'active' }),
     Gate.countDocuments({ companyId: req.companyId, status: 'active' }),
     VisitorInvitation.find(base).sort({ createdAt: -1 }).limit(8)
@@ -136,11 +165,23 @@ const companyDashboard = asyncHandler(async (req, res) => {
       canExit: isAdminWide || (hostId ? String(hostId) === String(req.user._id) : false),
     };
   });
+  const pendingApprovalList = pendingApprovalLogs.map((inv) => {
+    const hostId = inv.hostUserId?._id || inv.hostUserId;
+    const createdId = inv.createdBy;
+    const canAction = isAdminWide
+      || (hostId ? String(hostId) === String(req.user._id) : false)
+      || (isHrOrManager(req.user.role) && createdId ? String(createdId) === String(req.user._id) : false);
+    return { ...inv, canAction };
+  });
   res.json({
     success: true, data: {
       visitorsToday: todayTotal, expectedVisitors: expected, currentlyInside: inside,
       insideVisitors,
-      checkedOutToday: checkedOut, pendingApprovals: pending,
+      pendingApprovals: pending,
+      pendingApprovalList,
+      expectedTodayCount,
+      expectedTodayList,
+      checkedOutToday: checkedOut,
       activeLocations, activeGates, recentActivity: recent, locations, gates,
     },
   });

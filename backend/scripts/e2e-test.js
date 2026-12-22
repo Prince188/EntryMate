@@ -398,10 +398,22 @@ async function main() {
   const [hostInEv, guardInEv] = await Promise.all([checkInHostWait, checkInGuardWait]);
   check('Socket.IO host & guard receive gate:checked_in', rtCheckIn.status === 200 && hostInEv?.status === 'checked_in' && guardInEv?.status === 'checked_in');
 
-  // 19. Dashboard insideVisitors list + host/admin exit from main screen
+  // 19. Dashboard insideVisitors, pendingApprovalList & expectedTodayList + host/admin exit from main screen
+  const pendingCheckInv = await call('POST', '/gate/walk-in', {
+    token: GT,
+    body: { visitorName: 'Dash Pending Guest', visitorPhone: '+91 90000 55551', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, purpose: 'Dash approval test' },
+  });
   const empDash = await call('GET', '/companies/dashboard', { token: ET });
   const insideItem = empDash.json.data?.insideVisitors?.find((x) => x.invitation?._id === rtWalkIn.json.data.invitation._id);
-  check('company dashboard lists currently inside visitor with canExit for host', empDash.status === 200 && !!insideItem && insideItem.canExit === true, JSON.stringify(empDash.json.data?.insideVisitors || []).slice(0, 200));
+  const pendingItem = empDash.json.data?.pendingApprovalList?.find((x) => x._id === pendingCheckInv.json.data?.invitation?._id);
+  const hasExpectedList = Array.isArray(empDash.json.data?.expectedTodayList) && typeof empDash.json.data?.expectedTodayCount === 'number';
+  check('company dashboard lists insideVisitors (with canExit), pendingApprovalList & expectedTodayList', empDash.status === 200 && !!insideItem && insideItem.canExit === true && !!pendingItem && pendingItem.canAction === true && hasExpectedList, JSON.stringify({ inside: !!insideItem, pending: !!pendingItem, hasExpectedList }));
+
+  // Approve pending guest and confirm it moves to expectedTodayList
+  await call('POST', `/approvals/${pendingCheckInv.json.data.invitation._id}/approve`, { token: ET, body: {} });
+  const empDashAfterApprove = await call('GET', '/companies/dashboard', { token: ET });
+  const expectedItem = empDashAfterApprove.json.data?.expectedTodayList?.find((x) => x._id === pendingCheckInv.json.data.invitation._id);
+  check('approved guest appears in dashboard expectedTodayList', !!expectedItem);
 
   // HR (not the meeting host and not company_admin) cannot exit someone else's meeting
   const hrExitOther = await call('POST', `/visitors/${rtWalkIn.json.data.invitation._id}/check-out`, { token: HT, body: {} });
