@@ -5,6 +5,8 @@ import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useSocketEvent } from '../context/SocketContext';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Spinner, StatCard, Textarea, Toast, useToast } from '../components/ui';
+import AnimatedNumber from '../components/AnimatedNumber';
+import { guardDestinations } from '../components/guardDestinations';
 import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying, ID_PROOF_LABELS, COMPANY_STAFF_ROLES } from '../utils/format';
 
 async function fetchAll(url, params = {}) {
@@ -50,6 +52,7 @@ export function GateSelector({ gates, gateId, onChange, compact }) {
 }
 
 export function GuardDashboard() {
+  const { user, company } = useAuth();
   const { gates, gateId, setGateId } = useGuardGates();
   const [data, setData] = useState(null);
   const [entryBusyId, setEntryBusyId] = useState('');
@@ -79,17 +82,42 @@ export function GuardDashboard() {
     }
   };
   return (
-    <div className="role-dashboard guard-dashboard space-y-4 max-w-3xl mx-auto">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Gate Dashboard</h1>
-        <p className="text-sm text-zinc-500">Hello Guard — verify visitors in seconds.</p>
+    <div className="role-dashboard guard-dashboard company-dashboard">
+      <div className="dashboard-heading">
+        <div>
+          <p className="dashboard-eyebrow">{company?.companyName || 'Security workspace'}</p>
+          <h1>Welcome, {user?.fullName?.split(' ')[0] || 'Guard'}</h1>
+          <p>Verify visitors, manage arrivals and keep your gate moving.</p>
+        </div>
       </div>
       <GateSelector gates={gates} gateId={gateId} onChange={setGateId} />
-      <Link to="/guard/verify" className="flex items-center justify-center gap-3 rounded-lg bg-[#243B5A] px-6 py-5 text-white text-[15px] font-medium hover:bg-[#304B69] transition-colors">
-        <ScanLine className="h-5 w-5" /> Verify Visitor — OTP or QR
-      </Link>
-      {!data ? <Spinner label="Loading gate activity…" /> : (
-        <>
+      <section className="dashboard-hub guard-dashboard-hub" aria-label="Guard workspace pages">
+        {guardDestinations({
+          expected: data?.expectedToday?.length ?? 0,
+          inside: data?.currentlyInside ?? 0,
+        }).map((group) => (
+          <div className="dashboard-hub-group" key={group.title}>
+            <h2>{group.title}</h2>
+            <div className="dashboard-hub-grid">
+              {group.items.map(({ to, icon: Icon, title, description, primary, count }) => (
+                <Link key={to} to={to} className={`dashboard-hub-card ${primary ? 'dashboard-hub-primary' : ''}`}>
+                  <span className="dashboard-hub-icon"><Icon size={20} strokeWidth={1.8} /></span>
+                  <span className="dashboard-hub-copy">
+                    <span className="dashboard-hub-title">
+                      {title}
+                      {count > 0 && <span className="dashboard-hub-count"><AnimatedNumber value={count} /></span>}
+                    </span>
+                    <span className="dashboard-hub-description">{description}</span>
+                  </span>
+                  <span className="dashboard-hub-arrow" aria-hidden="true">→</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        ))}
+      </section>
+      {!data ? <div className="mt-6"><Spinner label="Loading gate activity…" /></div> : (
+        <div className="mt-6 space-y-4">
           <div className="dashboard-metrics grid grid-cols-2 gap-3">
             <StatCard animated icon={Eye} label="Expected today" value={data.expectedToday?.length ?? 0} sub="At your gate(s)" />
             <StatCard animated icon={Users} label="Currently inside" value={data.currentlyInside} />
@@ -142,7 +170,7 @@ export function GuardDashboard() {
               </div>
             ) : <p className="mt-2 text-sm text-zinc-500">No check-ins at this gate yet today.</p>}
           </Card>
-        </>
+        </div>
       )}
       <Toast toast={toast} />
     </div>

@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
-  LayoutDashboard, Users, MapPin, DoorOpen, ShieldCheck, ClipboardList, Link2, CheckCircle2,
-  FileText, CreditCard, Settings, Menu, X, LogOut, Building2, UserRound, History,
-  ScanLine, UserPlus, Eye, ScrollText, Wallet, ChevronDown, Bell,
+  LayoutDashboard, MapPin, ClipboardList, CreditCard, Settings, Menu, X, LogOut, Building2,
+  ScrollText, Wallet, ChevronDown, Bell,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
@@ -183,17 +182,7 @@ export function AppLayout({ variant }) {
     { to: '/super/settings', icon: Settings, label: 'Settings' },
   ];
 
-  const guardNav = [
-    { to: '/guard', icon: LayoutDashboard, label: 'Dashboard', end: true },
-    { to: '/guard/verify', icon: ScanLine, label: 'Verify Visitor' },
-    { to: '/guard/expected', icon: Eye, label: 'Expected Visitors' },
-    { to: '/guard/inside', icon: Users, label: 'Currently Inside' },
-    { to: '/guard/history', icon: History, label: 'Visitor History' },
-    { to: '/guard/walk-in', icon: UserPlus, label: 'Walk-in Registration' },
-    { to: '/guard/profile', icon: UserRound, label: 'Profile' },
-  ];
-
-  const visibleNav = isSuper ? superNav : guardNav;
+  const visibleNav = superNav;
 
   const activeItem =
     visibleNav.find((item) => (item.end ? pathname === item.to : pathname.startsWith(item.to))) ||
@@ -204,15 +193,16 @@ export function AppLayout({ variant }) {
     navigate('/login');
   };
 
-  if (!isSuper && !isGuard) {
-    const atHome = pathname === '/app';
+  if (!isSuper) {
+    const homePath = isGuard ? '/guard' : '/app';
+    const atHome = pathname === homePath;
     return (
       <div className="workspace-shell company-workspace min-h-screen">
         <header className="company-hub-header">
           <div className="company-hub-header-inner">
             <div className="company-hub-brand">
               <Logo />
-              <span className="company-hub-company">{company?.companyName || 'Company workspace'}</span>
+              <span className="company-hub-company">{company?.companyName || (isGuard ? 'Security workspace' : 'Company workspace')}</span>
             </div>
             <div className="company-hub-account">
               <LiveActivityControl />
@@ -225,7 +215,7 @@ export function AppLayout({ variant }) {
         </header>
         <main className="company-hub-main">
           {!atHome && (
-            <Link to="/app" className="company-hub-back">
+            <Link to={homePath} className="company-hub-back">
               <span aria-hidden="true">←</span> Back to dashboard
             </Link>
           )}
@@ -352,13 +342,11 @@ export function AppLayout({ variant }) {
       )}
 
       {/* Main workspace column */}
-      <div className={`flex-1 min-w-0 flex flex-col ${isGuard ? 'pb-16 lg:pb-0' : ''}`}>
+      <div className="flex-1 min-w-0 flex flex-col">
         {/* Minimal desktop top bar */}
         <header className="workspace-topbar hidden lg:flex h-14 shrink-0 items-center justify-between border-b border-[#DCE5EE] bg-white px-8">
           <div className="flex items-center gap-2 text-[13px]">
-            <span className="text-[#52647A]">
-              {isSuper ? 'Platform' : company?.companyName || 'Workspace'}
-            </span>
+            <span className="text-[#52647A]">Platform</span>
             <span className="workspace-breadcrumb-divider" aria-hidden="true">/</span>
             <span className="font-medium text-[#243B5A]">{activeItem?.label || 'Overview'}</span>
           </div>
@@ -381,32 +369,6 @@ export function AppLayout({ variant }) {
         </main>
       </div>
 
-      {/* Guard mobile bottom nav */}
-      {isGuard && (
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#DCE5EE] bg-white px-2 py-1.5 grid grid-cols-5">
-          {[
-            { to: '/guard', icon: LayoutDashboard, label: 'Home', end: true },
-            { to: '/guard/verify', icon: ScanLine, label: 'Verify' },
-            { to: '/guard/expected', icon: Eye, label: 'Expected' },
-            { to: '/guard/inside', icon: Users, label: 'Inside' },
-            { to: '/guard/walk-in', icon: UserPlus, label: 'Walk-in' },
-          ].map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) =>
-                `flex flex-col items-center gap-0.5 rounded-md py-1.5 text-[11px] font-medium transition-colors ${
-                  isActive ? 'text-[#243B5A] bg-[#F3F6F9]' : 'text-[#52647A]'
-                }`
-              }
-            >
-              <item.icon className="h-4 w-4" strokeWidth={1.75} />
-              {item.label}
-            </NavLink>
-          ))}
-        </nav>
-      )}
       <LiveToastBanner />
     </div>
   );

@@ -714,20 +714,36 @@
 .workspace-shell .workspace-topbar-actions,
 .workspace-shell .workspace-logout { color: var(--ws-muted); }
 
-/* Dashboard: pending approvals is the first action surface, not a secondary card. */
-.company-dashboard .dashboard-pending {
+/* Dashboard: pending approvals and currently-inside are the top action surfaces. */
+.company-dashboard .dashboard-priority-grid {
+  display: grid;
+  gap: 16px;
   margin-bottom: 20px;
+}
+@media (min-width: 1024px) {
+  .company-dashboard .dashboard-priority-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+.company-dashboard .dashboard-priority {
   overflow: hidden;
   border: 1px solid var(--ws-line);
   border-radius: 12px;
   background: #fff;
 }
-.company-dashboard .dashboard-pending.is-action-needed {
+.company-dashboard .dashboard-priority.is-action-needed {
   border-color: #e7b75b;
   background: #fff9ec;
   box-shadow: inset 4px 0 0 #b45309;
 }
-.company-dashboard .dashboard-metrics > div.dashboard-pending-metric {
+.company-dashboard .dashboard-priority.is-occupied {
+  border-color: #c5d9ea;
+  background: #f5f9fd;
+  box-shadow: inset 4px 0 0 var(--ws-teal);
+}
+.company-dashboard .dashboard-metrics > div.dashboard-pending-metric,
+.company-dashboard .dashboard-metrics > div.dashboard-inside-metric {
   cursor: pointer;
   transition: background-color .16s ease, border-color .16s ease;
 }
@@ -746,11 +762,28 @@
   border-color: #e7b75b;
   color: #8a4b00;
 }
-.company-dashboard .dashboard-pending-metric > a:focus-visible {
+.company-dashboard .dashboard-metrics > div.dashboard-inside-metric.is-live {
+  border-color: #c5d9ea;
+  background: #f5f9fd;
+  box-shadow: inset 4px 0 0 var(--ws-teal);
+}
+.company-dashboard .dashboard-metrics > div.dashboard-inside-metric.is-live:hover {
+  border-color: var(--ws-teal);
+  background: #eaf2fa;
+}
+.company-dashboard .dashboard-metrics > div.dashboard-inside-metric.is-live p:first-child { color: #355b80; }
+.company-dashboard .dashboard-metrics > div.dashboard-inside-metric.is-live .inline-flex {
+  background: #dce7f1;
+  border-color: #c5d9ea;
+  color: var(--ws-teal);
+}
+.company-dashboard .dashboard-pending-metric > a:focus-visible,
+.company-dashboard .dashboard-inside-metric > a:focus-visible {
   outline: 2px solid var(--ws-teal);
   outline-offset: 2px;
 }
 @media (prefers-reduced-motion: reduce) {
-  .company-dashboard .dashboard-metrics > div.dashboard-pending-metric { transition: none; }
+  .company-dashboard .dashboard-metrics > div.dashboard-pending-metric,
+  .company-dashboard .dashboard-metrics > div.dashboard-inside-metric { transition: none; }
 }
 
