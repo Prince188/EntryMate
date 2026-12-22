@@ -4,7 +4,7 @@ import QRCode from 'react-qr-code';
 import {
   Users, UserCheck, Clock, LogOut as LogOutIcon, Hourglass, MapPin, DoorOpen, Plus, Search, Link2, Copy, Check,
   ShieldCheck, CalendarDays, Building2, Phone, Mail, XCircle, CheckCircle2, Printer, RefreshCw, Download, FileSpreadsheet,
-  Pencil, Power, Trash2, UserPlus, Eye, Ban, Settings as SettingsIcon, CreditCard,
+  Pencil, Power, Trash2, UserPlus, Eye, Ban, Settings as SettingsIcon, CreditCard, AlertCircle, ArrowRight,
 } from 'lucide-react';
 import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -123,6 +123,9 @@ export function CompanyDashboard() {
       show(apiErrorMessage(e, 'Could not load gate pass'), 'error');
     }
   };
+  const pendingCount = data?.pendingApprovals ?? 0;
+  const pendingPreview = (data?.pendingApprovalList || []).slice(0, 2);
+  const pendingRemaining = Math.max(0, pendingCount - pendingPreview.length);
   return (
     <div className="company-dashboard role-dashboard">
       <div className="dashboard-heading">
@@ -140,157 +143,209 @@ export function CompanyDashboard() {
       {!data && !error && <Spinner label="Loading activity…" />}
       {data && (
         <>
+          <section
+            className={`dashboard-pending ${pendingCount > 0 ? 'is-action-needed' : 'is-clear'}`}
+            aria-label={`Pending approvals: ${pendingCount} waiting`}
+          >
+            {pendingCount > 0 ? (
+              <>
+                <div className="flex flex-wrap items-start justify-between gap-4 px-5 pb-4 pt-5">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#E7B75B] bg-[#FDE9BD] text-[#8A4B00]">
+                      <AlertCircle className="h-5 w-5" strokeWidth={1.9} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-[#5C3600]">
+                          {pendingCount === 1 ? '1 visitor request needs your approval' : `${pendingCount} visitor requests need your approval`}
+                        </h2>
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E7B75B] bg-[#FDE9BD] px-2 py-0.5 text-[11px] font-semibold text-[#7A4A00]">
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#B45309]" aria-hidden="true" />
+                          Action needed
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[13px] text-[#7A5A1E]">
+                        Review walk-ins and self-registrations before visitors reach the gate.
+                      </p>
+                    </div>
+                  </div>
+                  <Link
+                    to="/app/approvals"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[#243B5A] px-3.5 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-[#1A2C45]"
+                  >
+                    {pendingCount === 1 ? 'Review request' : `Review all ${pendingCount}`}
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+                {pendingPreview.length > 0 && (
+                  <div className="border-t border-[#EED9A8] px-5">
+                    <div className="divide-y divide-[#EED9A8]">
+                      {pendingPreview.map((inv) => (
+                        <div key={inv._id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
+                            {inv.visitorId?.photograph ? (
+                              <img src={inv.visitorId.photograph} alt="" className="h-9 w-9 shrink-0 rounded-md border border-[#E7B75B] object-cover" />
+                            ) : (
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#E7B75B] bg-[#FDE9BD] text-[11px] font-semibold text-[#7A4A00]">
+                                {(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <p className="truncate text-[13px] font-semibold text-[#5C3600]">
+                                {inv.visitorId?.fullName}
+                                {inv.visitorId?.organization && <span className="font-normal text-[#7A5A1E]"> · {inv.visitorId.organization}</span>}
+                              </p>
+                              <p className="truncate text-[12px] text-[#7A5A1E]">
+                                Meets {inv.hostUserId?.fullName || '—'} · {fmtDate(inv.visitDate)} {inv.expectedArrival}
+                              </p>
+                              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-[#7A5A1E]">
+                                <span className="font-mono">{inv.referenceId}</span>
+                                <span className={`font-medium capitalize ${inv.invitationSource === 'walk_in' ? 'text-[#8A4B00]' : ''}`}>
+                                  · {inv.invitationSource?.replace(/_/g, ' ')}
+                                </span>
+                                {inv.gateId?.gateName && <span>· {inv.gateId.gateName}</span>}
+                              </p>
+                            </div>
+                          </div>
+                          {inv.canAction ? (
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <Button
+                                className="!px-2.5 !py-1.5 !text-[12px]"
+                                loading={approvalBusyId === inv._id}
+                                disabled={!!approvalBusyId}
+                                onClick={() => quickApprove(inv)}
+                              >
+                                <Check className="h-3.5 w-3.5" /> Approve
+                              </Button>
+                              <Button
+                                variant="danger"
+                                className="!px-2.5 !py-1.5 !text-[12px]"
+                                disabled={!!approvalBusyId}
+                                onClick={() => { setRejectTarget(inv); setRejectReason(''); }}
+                              >
+                                <XCircle className="h-3.5 w-3.5" /> Reject
+                              </Button>
+                            </div>
+                          ) : (
+                            <Badge status="pending_approval" />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {pendingRemaining > 0 && (
+                      <Link
+                        to="/app/approvals"
+                        className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EED9A8] py-2.5 text-[12px] font-semibold text-[#7A4A00] hover:text-[#5C3600]"
+                      >
+                        <span>+{pendingRemaining} more {pendingRemaining === 1 ? 'request' : 'requests'} waiting</span>
+                        <span className="inline-flex items-center gap-1">Open approval queue <ArrowRight className="h-3.5 w-3.5" /></span>
+                      </Link>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#DCE5EE] bg-[#F3F6F9] text-[#416B95]">
+                    <CheckCircle2 className="h-4 w-4" strokeWidth={1.9} />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="text-[15px] font-semibold text-[#243B5A]">Pending approvals</h2>
+                    <p className="text-[12px] text-[#52647A]">You&apos;re all caught up. New requests will appear here instantly.</p>
+                  </div>
+                </div>
+                <Link to="/app/approvals" className="inline-flex items-center gap-1 text-[12px] font-medium text-[#416B95] hover:underline">
+                  Open approvals <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            )}
+          </section>
+
           <div className="dashboard-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
             <StatCard animated icon={Users} label={date ? 'Visitors on date' : 'Visitors across all dates'} value={data.visitorsToday} />
             <StatCard animated icon={UserCheck} label="Approved visits" value={data.expectedVisitors} sub={date ? 'For selected date' : 'Across all dates'} />
             <StatCard animated icon={Clock} label="Currently inside" value={data.currentlyInside} sub="Live count" />
-            <StatCard animated icon={Hourglass} label="Pending approvals" value={data.pendingApprovals} sub="Awaiting review" />
+            <StatCard
+              animated
+              icon={Hourglass}
+              label="Pending approvals"
+              value={data.pendingApprovals}
+              sub={pendingCount > 0 ? 'Action needed — open queue' : 'All clear'}
+              className={`dashboard-pending-metric ${pendingCount > 0 ? 'is-attention' : ''}`}
+              to="/app/approvals"
+              linkLabel={`Pending approvals: ${pendingCount}. Open approval queue.`}
+            />
           </div>
 
-          <div className="mt-5 grid gap-4 lg:grid-cols-2">
-            <Card className="p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE5EE]">
-                <div>
-                  <h3 className="text-[15px] font-semibold text-[#243B5A] flex items-center gap-2">
-                    Currently in meeting (Inside)
-                    <span className="inline-flex items-center justify-center rounded-full bg-[#F3F6F9] border border-[#DCE5EE] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#243B5A]">
-                      {data.currentlyInside}
-                    </span>
-                  </h3>
-                  <p className="text-[12px] text-[#52647A]">
-                    {isAdmin ? 'End any meeting to mark the visitor checked out.' : 'Your visitors currently inside.'}
-                  </p>
-                </div>
-                <Link to="/app/visitors?status=checked_in" className="text-[12px] font-medium text-[#416B95] hover:underline">
-                  View all
-                </Link>
-              </div>
-              {data.insideVisitors?.length ? (
-                <div className="divide-y divide-[#DCE5EE]">
-                  {data.insideVisitors.map((log) => {
-                    const inv = log.invitation;
-                    const host = inv?.hostUserId;
-                    const isOwnMeeting = host?._id && user?._id && String(host._id) === String(user._id);
-                    return (
-                      <div key={log._id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          {log.visitorId?.photograph ? (
-                            <img src={log.visitorId.photograph} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover border border-[#DCE5EE]" />
-                          ) : (
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] text-[11px] font-medium">
-                              {(log.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
-                            </span>
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-[13px] font-semibold text-[#243B5A] truncate">
-                              {log.visitorId?.fullName}
-                              {log.visitorId?.organization && <span className="font-normal text-[#52647A]"> · {log.visitorId.organization}</span>}
-                            </p>
-                            <p className="text-[12px] text-[#52647A] truncate">
-                              {isOwnMeeting ? 'Your meeting' : `Meets ${host?.fullName || '—'}`}
-                              {inv?.purpose ? ` · ${inv.purpose}` : ''}
-                            </p>
-                            <p className="text-[11px] text-[#52647A] flex flex-wrap items-center gap-x-2 mt-0.5">
-                              <span className="font-medium text-[#243B5A]">{durationMins(log.checkInTime)}</span>
-                              {log.entryGateId?.gateName && <span>· {log.entryGateId.gateName}</span>}
-                              {inv?.referenceId && <span className="font-mono">· {inv.referenceId}</span>}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          {log.canExit ? (
-                            <Button variant="secondary" className="!px-2.5 !py-1.5 !text-[12px]" onClick={() => setExitTarget(log)}>
-                              <LogOutIcon className="h-3.5 w-3.5" /> Exit visitor
-                            </Button>
-                          ) : (
-                            <Badge status="checked_in">Inside</Badge>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <p className="py-6 text-center text-[13px] text-[#52647A]">
-                  No visitors currently inside.
+          <Card className="mt-5 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE5EE]">
+              <div>
+                <h3 className="text-[15px] font-semibold text-[#243B5A] flex items-center gap-2">
+                  Currently in meeting (Inside)
+                  <span className="inline-flex items-center justify-center rounded-full bg-[#F3F6F9] border border-[#DCE5EE] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#243B5A]">
+                    {data.currentlyInside}
+                  </span>
+                </h3>
+                <p className="text-[12px] text-[#52647A]">
+                  {isAdmin ? 'End any meeting to mark the visitor checked out.' : 'Your visitors currently inside.'}
                 </p>
-              )}
-            </Card>
-
-            <Card className="p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE5EE]">
-                <div>
-                  <h3 className="text-[15px] font-semibold text-[#243B5A] flex items-center gap-2">
-                    Pending approvals
-                    <span className="inline-flex items-center justify-center rounded-full bg-[#F3F6F9] border border-[#DCE5EE] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#243B5A]">
-                      {data.pendingApprovals}
-                    </span>
-                  </h3>
-                  <p className="text-[12px] text-[#52647A]">Walk-ins &amp; self-registrations awaiting review.</p>
-                </div>
-                <Link to="/app/approvals" className="text-[12px] font-medium text-[#416B95] hover:underline">
-                  Open queue
-                </Link>
               </div>
-              {data.pendingApprovalList?.length ? (
-                <div className="divide-y divide-[#DCE5EE]">
-                  {data.pendingApprovalList.map((inv) => (
-                    <div key={inv._id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+              <Link to="/app/visitors?status=checked_in" className="text-[12px] font-medium text-[#416B95] hover:underline">
+                View all
+              </Link>
+            </div>
+            {data.insideVisitors?.length ? (
+              <div className="divide-y divide-[#DCE5EE]">
+                {data.insideVisitors.map((log) => {
+                  const inv = log.invitation;
+                  const host = inv?.hostUserId;
+                  const isOwnMeeting = host?._id && user?._id && String(host._id) === String(user._id);
+                  return (
+                    <div key={log._id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                       <div className="flex items-center gap-3 min-w-0 flex-1">
-                        {inv.visitorId?.photograph ? (
-                          <img src={inv.visitorId.photograph} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover border border-[#DCE5EE]" />
+                        {log.visitorId?.photograph ? (
+                          <img src={log.visitorId.photograph} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover border border-[#DCE5EE]" />
                         ) : (
                           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] text-[11px] font-medium">
-                            {(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
+                            {(log.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
                           </span>
                         )}
                         <div className="min-w-0">
                           <p className="text-[13px] font-semibold text-[#243B5A] truncate">
-                            {inv.visitorId?.fullName}
-                            {inv.visitorId?.organization && <span className="font-normal text-[#52647A]"> · {inv.visitorId.organization}</span>}
+                            {log.visitorId?.fullName}
+                            {log.visitorId?.organization && <span className="font-normal text-[#52647A]"> · {log.visitorId.organization}</span>}
                           </p>
                           <p className="text-[12px] text-[#52647A] truncate">
-                            Meets {inv.hostUserId?.fullName || '—'} · {fmtDate(inv.visitDate)} {inv.expectedArrival}
+                            {isOwnMeeting ? 'Your meeting' : `Meets ${host?.fullName || '—'}`}
+                            {inv?.purpose ? ` · ${inv.purpose}` : ''}
                           </p>
                           <p className="text-[11px] text-[#52647A] flex flex-wrap items-center gap-x-2 mt-0.5">
-                            <span className="font-mono">{inv.referenceId}</span>
-                            <span className="capitalize">· {inv.invitationSource?.replace(/_/g, ' ')}</span>
-                            {inv.gateId?.gateName && <span>· {inv.gateId.gateName}</span>}
+                            <span className="font-medium text-[#243B5A]">{durationMins(log.checkInTime)}</span>
+                            {log.entryGateId?.gateName && <span>· {log.entryGateId.gateName}</span>}
+                            {inv?.referenceId && <span className="font-mono">· {inv.referenceId}</span>}
                           </p>
                         </div>
                       </div>
-                      {inv.canAction ? (
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <Button
-                            className="!px-2.5 !py-1.5 !text-[12px]"
-                            loading={approvalBusyId === inv._id}
-                            disabled={!!approvalBusyId}
-                            onClick={() => quickApprove(inv)}
-                          >
-                            <Check className="h-3.5 w-3.5" /> Approve
+                      <div className="flex items-center gap-2 shrink-0">
+                        {log.canExit ? (
+                          <Button variant="secondary" className="!px-2.5 !py-1.5 !text-[12px]" onClick={() => setExitTarget(log)}>
+                            <LogOutIcon className="h-3.5 w-3.5" /> Exit visitor
                           </Button>
-                          <Button
-                            variant="danger"
-                            className="!px-2.5 !py-1.5 !text-[12px]"
-                            disabled={!!approvalBusyId}
-                            onClick={() => { setRejectTarget(inv); setRejectReason(''); }}
-                          >
-                            <XCircle className="h-3.5 w-3.5" /> Reject
-                          </Button>
-                        </div>
-                      ) : (
-                        <Badge status="pending_approval" />
-                      )}
+                        ) : (
+                          <Badge status="checked_in">Inside</Badge>
+                        )}
+                      </div>
                     </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="py-6 text-center text-[13px] text-[#52647A]">
-                  All caught up — no pending approvals.
-                </p>
-              )}
-            </Card>
-          </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="py-6 text-center text-[13px] text-[#52647A]">
+                No visitors currently inside.
+              </p>
+            )}
+          </Card>
 
           <Card className="mt-4 p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE5EE]">

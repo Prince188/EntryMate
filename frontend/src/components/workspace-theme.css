@@ -714,3 +714,43 @@
 .workspace-shell .workspace-topbar-actions,
 .workspace-shell .workspace-logout { color: var(--ws-muted); }
 
+/* Dashboard: pending approvals is the first action surface, not a secondary card. */
+.company-dashboard .dashboard-pending {
+  margin-bottom: 20px;
+  overflow: hidden;
+  border: 1px solid var(--ws-line);
+  border-radius: 12px;
+  background: #fff;
+}
+.company-dashboard .dashboard-pending.is-action-needed {
+  border-color: #e7b75b;
+  background: #fff9ec;
+  box-shadow: inset 4px 0 0 #b45309;
+}
+.company-dashboard .dashboard-metrics > div.dashboard-pending-metric {
+  cursor: pointer;
+  transition: background-color .16s ease, border-color .16s ease;
+}
+.company-dashboard .dashboard-metrics > div.dashboard-pending-metric.is-attention {
+  border-color: #e7b75b;
+  background: #fff9ec;
+  box-shadow: inset 4px 0 0 #b45309;
+}
+.company-dashboard .dashboard-metrics > div.dashboard-pending-metric.is-attention:hover {
+  border-color: #b45309;
+  background: #fff4da;
+}
+.company-dashboard .dashboard-metrics > div.dashboard-pending-metric.is-attention p:first-child { color: #7a4a00; }
+.company-dashboard .dashboard-metrics > div.dashboard-pending-metric.is-attention .inline-flex {
+  background: #fde9bd;
+  border-color: #e7b75b;
+  color: #8a4b00;
+}
+.company-dashboard .dashboard-pending-metric > a:focus-visible {
+  outline: 2px solid var(--ws-teal);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .company-dashboard .dashboard-metrics > div.dashboard-pending-metric { transition: none; }
+}
+

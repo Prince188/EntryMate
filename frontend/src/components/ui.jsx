@@ -1,4 +1,5 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { Loader2, X } from 'lucide-react';
 import { statusLabel } from '../utils/format';
 import AnimatedNumber from './AnimatedNumber';
@@ -13,9 +14,9 @@ export function Card({ children, className = '' }) {
 }
 
 /** KPI metric block with tabular numerals and optional Lucide icon. */
-export function StatCard({ icon: Icon, label, value, sub, animated = false }) {
+export function StatCard({ icon: Icon, label, value, sub, animated = false, className = '', to, linkLabel }) {
   return (
-    <Card className="p-4 sm:p-5">
+    <Card className={`relative p-4 sm:p-5 ${className}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#52647A]">
@@ -32,6 +33,13 @@ export function StatCard({ icon: Icon, label, value, sub, animated = false }) {
           </span>
         )}
       </div>
+      {to && (
+        <Link
+          to={to}
+          aria-label={linkLabel || label}
+          className="absolute inset-0 rounded-[12px]"
+        />
+      )}
     </Card>
   );
 }
