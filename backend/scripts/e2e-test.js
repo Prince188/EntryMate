@@ -59,12 +59,14 @@ async function main() {
   check('company admin login', !!adminL.token && adminL.user.role === 'company_admin');
   const hrL = await login('hr@abctech.in', 'Demo@123');
   check('hr login', !!hrL.token);
+  const empL = await login('rohan@abctech.in', 'Demo@123');
+  check('employee login', !!empL.token && empL.user.role === 'employee');
   const guardL = await login('guard1@abctech.in', 'Demo@123');
   check('guard login', !!guardL.token && guardL.user.role === 'security_guard');
   const bad = await login('admin@abctech.in', 'wrong-password');
   check('wrong password rejected', bad.res.status === 401);
 
-  const AT = adminL.token, HT = hrL.token, GT = guardL.token, ST = sup.token;
+  const AT = adminL.token, HT = hrL.token, ET = empL.token, GT = guardL.token, ST = sup.token;
 
   // refresh flow
   r = await call('POST', '/auth/refresh', { cookie: adminL.cookie });
@@ -105,9 +107,10 @@ async function main() {
   r = await call('POST', '/gate/verify-otp', { token: GT, body: { otp: otp1, gateId: mainGate._id } });
   check('wrong gate rejected', r.status === 400 && /gate/i.test(r.json.message), JSON.stringify(r.json).slice(0, 200));
 
-  // 7. correct gate verifies
+  // 7. correct gate verifies & masks/omits confidential fields
   r = await call('POST', '/gate/verify-otp', { token: GT, body: { otp: otp1, gateId: visitorGate._id } });
   check('verify OTP at correct gate', r.status === 200 && r.json.data.verified === true && r.json.data.visitor.fullName === 'Test Visitor One', JSON.stringify(r.json).slice(0, 250));
+  check('guard verify masks phone/email & hides confidential fields', r.json.data.purpose === undefined && r.json.data.visitor.phone === '*********111' && r.json.data.visitor.email === '**st1@*******.com' && r.json.data.visitor.organization === undefined && r.json.data.host.email === undefined && r.json.data.host.phone === undefined && r.json.data.host.department === undefined, JSON.stringify(r.json.data).slice(0, 250));
 
   // 8. check-in, then duplicate entry prevented (both OTP reuse and direct re-check-in)
   r = await call('POST', '/gate/check-in', { token: GT, body: { invitationId: inv1._id, gateId: visitorGate._id, via: 'otp' } });
@@ -119,32 +122,42 @@ async function main() {
 
   // 9. currently inside -> check-out -> duplicate check-out prevented
   r = await call('GET', '/gate/current-visitors', { token: GT });
-  check('current visitors includes checked-in', r.json.data.some((l) => l.visitorInvitationId === inv1._id));
+  const insideRec = r.json.data.find((l) => l.visitorInvitationId === inv1._id);
+  check('current visitors includes checked-in', !!insideRec);
+  check('current visitors masks phone/email & hides confidential fields', insideRec && insideRec.invitation?.purpose === undefined && insideRec.invitation?.notes === undefined && insideRec.visitorId?.phone === '*********111' && insideRec.visitorId?.email === '**st1@*******.com' && insideRec.invitation?.hostUserId?.phone === undefined);
+  r = await call('GET', '/visitors', { token: GT });
+  check('guard blocked from staff /visitors endpoint', r.status === 403);
   r = await call('POST', '/gate/check-out', { token: GT, body: { invitationId: inv1._id, gateId: visitorGate._id } });
   check('check-out succeeds', r.status === 200 && r.json.data.invitation.approvalStatus === 'checked_out');
   r = await call('POST', '/gate/check-out', { token: GT, body: { invitationId: inv1._id, gateId: visitorGate._id } });
   check('duplicate check-out prevented', r.status === 400);
 
   // 10. registration link -> public submit -> pending -> approve -> QR verify + check-in
-  r = await call('POST', '/registration-links', { token: HT, body: { locationId: surat._id, assignedApprover: hrL.user._id, expiresInDays: 2, maxSubmissions: 1 } });
+  r = await call('POST', '/registration-links', { token: HT, body: { locationId: surat._id, gateId: visitorGate._id, assignedApprover: hrL.user._id, expiresInDays: 2, maxSubmissions: 1 } });
   check('registration link created', r.status === 201 && !!r.json.data.token, JSON.stringify(r.json).slice(0, 200));
   const linkToken = r.json.data.token;
   r = await call('GET', `/public/registration/${linkToken}`);
-  check('public link readable without auth', r.status === 200 && r.json.data.companyName === 'ABC Technologies');
-  r = await call('POST', `/public/registration/${linkToken}/submit`, { body: { visitorName: 'Self Reg Visitor', visitorPhone: '+91 90000 22222', visitorEmail: 'self@example.com', purpose: 'Vendor meeting', visitDate: todayStr } });
+  check('public link readable without auth', r.status === 200 && r.json.data.companyName === 'ABC Technologies' && r.json.data.gateName === 'Visitor Gate');
+  r = await call('POST', `/public/registration/${linkToken}/submit`, {
+    body: {
+      visitorName: 'Self Reg Visitor', visitorPhone: '+91 90000 22222', visitorEmail: 'self@example.com',
+      accompanyingCount: 2, accompanyingNames: ['Amit Shah', 'Neha Mehta'],
+      idProofType: 'aadhaar', idProofLast4: '4321',
+      assetsCarried: '1 Dell laptop', policyAccepted: true, purpose: 'Vendor meeting', visitDate: todayStr,
+    },
+  });
   check('public self-registration submitted (pending)', r.status === 201 && r.json.data.status === 'pending_approval', JSON.stringify(r.json).slice(0, 220));
   const selfRef = r.json.data.referenceId;
   r = await call('POST', `/public/registration/${linkToken}/submit`, { body: { visitorName: 'Second', visitorPhone: '+91 90000 22223', visitDate: todayStr } });
   check('single-use link exhausted', r.status === 410, JSON.stringify(r.json).slice(0, 160));
   r = await call('GET', '/approvals/pending?limit=100', { token: HT });
   const selfInv = r.json.data.find((i) => i.referenceId === selfRef);
-  check('self-registration appears in approvals', !!selfInv);
-  r = await call('POST', `/approvals/${selfInv._id}/approve`, { token: HT, body: {} });
+  check('self-registration appears in approvals with extended fields', !!selfInv && selfInv.accompanyingCount === 2 && selfInv.accompanyingNames?.length === 2 && selfInv.idProofLast4 === '4321' && selfInv.policyAccepted === true);
+  r = await call('POST', `/approvals/${selfInv._id}/approve`, { token: HT, body: { gateId: mainGate._id } });
   check('approve self-registration issues pass', r.status === 200 && !!r.json.data.gatePass?.qrToken, JSON.stringify(r.json).slice(0, 200));
   const qr2 = r.json.data.gatePass.qrToken;
-  const selfGateId = typeof selfInv.gateId === 'object' ? selfInv.gateId._id : selfInv.gateId;
-  r = await call('POST', '/gate/verify-qr', { token: GT, body: { qrToken: qr2, gateId: selfGateId } });
-  check('QR verify works for self-registered visitor', r.status === 200 && r.json.data.verified === true, JSON.stringify(r.json).slice(0, 200));
+  r = await call('POST', '/gate/verify-qr', { token: GT, body: { qrToken: qr2, gateId: mainGate._id } });
+  check('QR verify works for self-registered visitor', r.status === 200 && r.json.data.verified === true && r.json.data.purpose === undefined && r.json.data.accompanyingCount === 2 && r.json.data.accompanyingNames?.[0] === 'Amit Shah' && r.json.data.idProofLast4 === '4321' && r.json.data.assetsCarried === '1 Dell laptop', JSON.stringify(r.json).slice(0, 200));
 
   // 11. walk-in flow
   const guardGates = (await call('GET', '/gates?limit=100', { token: GT })).json.data;
@@ -156,6 +169,43 @@ async function main() {
   check('host/HR approves walk-in', r.status === 200);
   r = await call('POST', '/gate/check-in', { token: GT, body: { invitationId: walkInvId, gateId: walkGate._id, via: 'otp' } });
   check('guard checks in approved walk-in', r.status === 200 && r.json.data.invitation.approvalStatus === 'checked_in', JSON.stringify(r.json).slice(0, 220));
+
+  // 11b. Role-based host/approver auto-lock for employees vs delegation for HR
+  r = await call('POST', '/registration-links', { token: ET, body: { linkName: 'Emp Link', locationId: surat._id, assignedApprover: hrL.user._id, hostUserId: hrL.user._id, expiresInDays: 2, maxSubmissions: 1 } });
+  check('employee link forces approver & host to self', r.status === 201 && r.json.data.assignedApprover === rohan._id && r.json.data.hostUserId === rohan._id && r.json.data.department === (rohan.department || ''), JSON.stringify(r.json).slice(0, 220));
+  r = await call('POST', '/visitors/invitations', {
+    token: ET,
+    body: {
+      visitorName: 'Emp Self Guest', visitorPhone: '+91 90000 55555',
+      hostUserId: hrL.user._id, department: 'Human Resources',
+      locationId: surat._id, gateId: visitorGate._id, purpose: 'Code review', visitDate: todayStr,
+    },
+  });
+  check('employee invitation forces host & dept to self', r.status === 201 && r.json.data.invitation.hostUserId === rohan._id && r.json.data.invitation.department === (rohan.department || '') && r.json.data.invitation.approvalStatus === 'pending_approval', JSON.stringify(r.json).slice(0, 220));
+  const empSelfInvId = r.json.data.invitation._id;
+  // Employee creates a second HR-only invitation test: HR creates an invitation for HR self
+  r = await call('POST', '/visitors/invitations', {
+    token: HT,
+    body: {
+      visitorName: 'HR Own Guest', visitorPhone: '+91 90000 66666',
+      hostUserId: hrL.user._id, locationId: surat._id, gateId: visitorGate._id, purpose: 'HR interview', visitDate: todayStr,
+    },
+  });
+  const hrOwnInvId = r.json.data.invitation._id;
+  // Visitor list visibility: Employee sees only own (even with ?hostUserId), HR sees only own/created, Company Admin sees all
+  r = await call('GET', `/visitors?limit=100&hostUserId=${hrL.user._id}`, { token: ET });
+  check('employee visitor list ignores hostUserId filter & hides HR guests', r.status === 200 && r.json.data.every((v) => v.hostUserId?._id === rohan._id) && !r.json.data.some((v) => v._id === hrOwnInvId));
+  r = await call('GET', '/visitors?limit=100', { token: HT });
+  check('HR visitor list excludes other employee self-invitations', r.status === 200 && r.json.data.some((v) => v._id === hrOwnInvId) && !r.json.data.some((v) => v._id === empSelfInvId));
+  r = await call('GET', `/visitors/${empSelfInvId}`, { token: HT });
+  check('HR blocked from viewing employee private invitation detail (403)', r.status === 403);
+  r = await call('GET', '/visitors?limit=100', { token: AT });
+  check('Company Admin visitor list sees all company visitors', r.status === 200 && r.json.data.some((v) => v._id === empSelfInvId) && r.json.data.some((v) => v._id === hrOwnInvId));
+  r = await call('POST', '/registration-links', { token: HT, body: { linkName: 'HR For Rohan', locationId: surat._id, assignedApprover: rohan._id, hostUserId: rohan._id, expiresInDays: 2, maxSubmissions: 1 } });
+  check('HR can create link on behalf of employee', r.status === 201 && r.json.data.assignedApprover === rohan._id && r.json.data.hostUserId === rohan._id);
+  const hrForRohanId = r.json.data._id;
+  r = await call('GET', '/registration-links?limit=100', { token: ET });
+  check('employee sees link HR created on their behalf', r.status === 200 && r.json.data.some((l) => l._id === hrForRohanId));
 
   // 12. Public self-registration disabled; Super Admin creates companies + single active office
   r = await call('POST', '/auth/register-company', { body: { companyName: 'Limit Test Co', companyEmail: 'hr@limittest.in', adminName: 'Limit Admin', adminEmail: 'admin@limittest.in', password: 'Demo@123', planSlug: 'starter' } });

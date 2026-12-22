@@ -30,8 +30,8 @@ function NavItem({ to, icon: Icon, label, end }) {
       className={({ isActive }) =>
         `workspace-nav-item flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] font-medium transition-colors duration-150 ${
           isActive
-            ? 'workspace-nav-active bg-[#111111] text-white'
-            : 'text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#111111]'
+            ? 'workspace-nav-active bg-[#243B5A] text-white'
+            : 'text-[#52647A] hover:bg-[#F3F6F9] hover:text-[#243B5A]'
         }`
       }
     >
@@ -116,11 +116,11 @@ export function AppLayout({ variant }) {
   return (
     <div className="workspace-shell min-h-screen lg:flex">
       {/* Mobile top bar */}
-      <header className="workspace-mobile-bar lg:hidden sticky top-0 z-40 flex h-14 items-center justify-between border-b border-[#E5E5E7] bg-white px-4">
+      <header className="workspace-mobile-bar lg:hidden sticky top-0 z-40 flex h-14 items-center justify-between border-b border-[#DCE5EE] bg-white px-4">
         <Logo />
         <button
           onClick={() => setMobileOpen(true)}
-          className="rounded-md p-1.5 text-[#111111] hover:bg-[#F5F5F7]"
+          className="rounded-md p-1.5 text-[#243B5A] hover:bg-[#F3F6F9]"
           aria-label="Open menu"
         >
           <Menu className="h-5 w-5" />
@@ -129,15 +129,15 @@ export function AppLayout({ variant }) {
 
       {/* Sidebar */}
       <aside
-        className={`workspace-sidebar fixed inset-y-0 left-0 z-50 w-64 transform bg-white border-r border-[#E5E5E7] flex flex-col transition-transform duration-150 lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen lg:shrink-0 ${
+        className={`workspace-sidebar fixed inset-y-0 left-0 z-50 w-64 transform bg-white border-r border-[#DCE5EE] flex flex-col transition-transform duration-150 lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen lg:shrink-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-14 items-center justify-between px-5 border-b border-[#E5E5E7]">
+        <div className="flex h-14 items-center justify-between px-5 border-b border-[#DCE5EE]">
           <Logo />
           <button
             onClick={() => setMobileOpen(false)}
-            className="lg:hidden rounded-md p-1 text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#111111]"
+            className="lg:hidden rounded-md p-1 text-[#52647A] hover:bg-[#F3F6F9] hover:text-[#243B5A]"
             aria-label="Close menu"
           >
             <X className="h-4 w-4" />
@@ -145,25 +145,25 @@ export function AppLayout({ variant }) {
         </div>
 
         {company && !isSuper && (
-          <div className="px-5 py-3.5 border-b border-[#E5E5E7]">
-            <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-[#6E6E73]">
+          <div className="px-5 py-3.5 border-b border-[#DCE5EE]">
+            <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-[#52647A]">
               Workspace
             </p>
-            <p className="mt-0.5 truncate text-[13px] font-semibold text-[#111111]">
+            <p className="mt-0.5 truncate text-[13px] font-semibold text-[#243B5A]">
               {company.companyName}
             </p>
-            <p className="text-[11px] font-mono text-[#6E6E73]">
+            <p className="text-[11px] font-mono text-[#52647A]">
               {company.companyCode} · {company.city || 'India'}
             </p>
           </div>
         )}
 
         {isSuper && (
-          <div className="px-5 py-3.5 border-b border-[#E5E5E7]">
-            <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-[#6E6E73]">
+          <div className="px-5 py-3.5 border-b border-[#DCE5EE]">
+            <p className="text-[10px] font-medium uppercase tracking-[0.08em] text-[#52647A]">
               Platform
             </p>
-            <p className="mt-0.5 text-[13px] font-semibold text-[#111111]">
+            <p className="mt-0.5 text-[13px] font-semibold text-[#243B5A]">
               EntryMate Super Admin
             </p>
           </div>
@@ -176,12 +176,12 @@ export function AppLayout({ variant }) {
           {visibleNav.map((item) => <NavItem key={item.to + item.label} {...item} />)}
         </nav>
 
-        <div className="border-t border-[#E5E5E7] p-3 relative">
+        <div className="border-t border-[#DCE5EE] p-3 relative">
           <button
             onClick={() => setProfileOpen((v) => !v)}
-            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 hover:bg-[#F5F5F7] text-left transition-colors"
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 hover:bg-[#F3F6F9] text-left transition-colors"
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#111111] text-[11px] font-medium text-white">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[#243B5A] text-[11px] font-medium text-white">
               {(user?.fullName || 'U')
                 .split(' ')
                 .map((w) => w[0])
@@ -190,26 +190,26 @@ export function AppLayout({ variant }) {
                 .toUpperCase()}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[13px] font-medium text-[#111111]">
+              <span className="block truncate text-[13px] font-medium text-[#243B5A]">
                 {user?.fullName}
               </span>
-              <span className="block truncate text-[11px] text-[#6E6E73]">
+              <span className="block truncate text-[11px] text-[#52647A]">
                 {ROLE_LABELS[user?.role] || user?.role}
               </span>
             </span>
-            <ChevronDown className="h-3.5 w-3.5 text-[#6E6E73]" />
+            <ChevronDown className="h-3.5 w-3.5 text-[#52647A]" />
           </button>
 
           {profileOpen && (
-            <div className="absolute bottom-full left-3 right-3 mb-1.5 rounded-md border border-[#E5E5E7] bg-white p-1.5 z-20">
-              <p className="px-2.5 py-2 text-[11px] text-[#6E6E73] border-b border-[#E5E5E7]">
+            <div className="absolute bottom-full left-3 right-3 mb-1.5 rounded-md border border-[#DCE5EE] bg-white p-1.5 z-20">
+              <p className="px-2.5 py-2 text-[11px] text-[#52647A] border-b border-[#DCE5EE]">
                 Signed in as
                 <br />
-                <span className="font-medium text-[#111111] break-all">{user?.email}</span>
+                <span className="font-medium text-[#243B5A] break-all">{user?.email}</span>
               </p>
               <button
                 onClick={handleLogout}
-                className="mt-1 flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium text-[#991B1B] hover:bg-[#F5F5F7] transition-colors"
+                className="mt-1 flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-[13px] font-medium text-[#991B1B] hover:bg-[#F3F6F9] transition-colors"
               >
                 <LogOut className="h-3.5 w-3.5" /> Log out
               </button>
@@ -220,7 +220,7 @@ export function AppLayout({ variant }) {
 
       {mobileOpen && (
         <div
-          className="fixed inset-0 z-40 bg-[#111111]/40 lg:hidden"
+          className="fixed inset-0 z-40 bg-[#243B5A]/40 lg:hidden"
           onClick={() => setMobileOpen(false)}
         />
       )}
@@ -228,19 +228,19 @@ export function AppLayout({ variant }) {
       {/* Main workspace column */}
       <div className={`flex-1 min-w-0 flex flex-col ${isGuard ? 'pb-16 lg:pb-0' : ''}`}>
         {/* Minimal desktop top bar */}
-        <header className="workspace-topbar hidden lg:flex h-14 shrink-0 items-center justify-between border-b border-[#E5E5E7] bg-white px-8">
+        <header className="workspace-topbar hidden lg:flex h-14 shrink-0 items-center justify-between border-b border-[#DCE5EE] bg-white px-8">
           <div className="flex items-center gap-2 text-[13px]">
-            <span className="text-[#6E6E73]">
+            <span className="text-[#52647A]">
               {isSuper ? 'Platform' : company?.companyName || 'Workspace'}
             </span>
             <span className="workspace-breadcrumb-divider" aria-hidden="true">/</span>
-            <span className="font-medium text-[#111111]">{activeItem?.label || 'Overview'}</span>
+            <span className="font-medium text-[#243B5A]">{activeItem?.label || 'Overview'}</span>
           </div>
-          <div className="workspace-topbar-actions flex items-center gap-4 text-[12px] text-[#6E6E73]">
+          <div className="workspace-topbar-actions flex items-center gap-4 text-[12px] text-[#52647A]">
             <span className="workspace-role-label">{ROLE_LABELS[user?.role] || user?.role}</span>
             <button
               onClick={handleLogout}
-              className="workspace-logout inline-flex items-center gap-1.5 text-[#6E6E73] hover:text-[#111111] transition-colors"
+              className="workspace-logout inline-flex items-center gap-1.5 text-[#52647A] hover:text-[#243B5A] transition-colors"
             >
               <LogOut className="h-3.5 w-3.5" /> Log out
             </button>
@@ -256,7 +256,7 @@ export function AppLayout({ variant }) {
 
       {/* Guard mobile bottom nav */}
       {isGuard && (
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#E5E5E7] bg-white px-2 py-1.5 grid grid-cols-5">
+        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#DCE5EE] bg-white px-2 py-1.5 grid grid-cols-5">
           {[
             { to: '/guard', icon: LayoutDashboard, label: 'Home', end: true },
             { to: '/guard/verify', icon: ScanLine, label: 'Verify' },
@@ -270,7 +270,7 @@ export function AppLayout({ variant }) {
               end={item.end}
               className={({ isActive }) =>
                 `flex flex-col items-center gap-0.5 rounded-md py-1.5 text-[11px] font-medium transition-colors ${
-                  isActive ? 'text-[#111111] bg-[#F5F5F7]' : 'text-[#6E6E73]'
+                  isActive ? 'text-[#243B5A] bg-[#F3F6F9]' : 'text-[#52647A]'
                 }`
               }
             >
@@ -298,7 +298,7 @@ export function PublicHeader() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-[#E5E5E7] bg-white">
+      <header className="sticky top-0 z-40 border-b border-[#DCE5EE] bg-white">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 sm:px-8">
           <Logo />
           <nav className="hidden items-center gap-8 text-[13px] md:flex">
@@ -307,7 +307,7 @@ export function PublicHeader() {
                 key={l.to}
                 to={l.to}
                 className={`transition-colors ${
-                  pathname === l.to ? 'font-medium text-[#111111]' : 'text-[#6E6E73] hover:text-[#111111]'
+                  pathname === l.to ? 'font-medium text-[#243B5A]' : 'text-[#52647A] hover:text-[#243B5A]'
                 }`}
               >
                 {l.label}
@@ -317,20 +317,20 @@ export function PublicHeader() {
           <div className="hidden items-center gap-5 md:flex">
             <Link
               to="/pricing"
-              className="text-[13px] font-medium text-[#6E6E73] transition-colors hover:text-[#111111]"
+              className="text-[13px] font-medium text-[#52647A] transition-colors hover:text-[#243B5A]"
             >
               Pricing
             </Link>
             <Link
               to="/login"
-              className="rounded-md bg-[#111111] px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-[#2C2C2E]"
+              className="rounded-md bg-[#243B5A] px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-[#304B69]"
             >
               Log in
             </Link>
           </div>
           <button
             onClick={() => setOpen(true)}
-            className="-mr-2 rounded-md p-2 text-[#111111] hover:bg-[#F5F5F7] md:hidden"
+            className="-mr-2 rounded-md p-2 text-[#243B5A] hover:bg-[#F3F6F9] md:hidden"
             aria-label="Open menu"
           >
             <Menu className="h-5 w-5" />
@@ -339,12 +339,12 @@ export function PublicHeader() {
       </header>
 
       {open && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-white text-[#111111] md:hidden">
-          <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#E5E5E7] px-5">
+        <div className="fixed inset-0 z-50 flex flex-col bg-white text-[#243B5A] md:hidden">
+          <div className="flex h-16 shrink-0 items-center justify-between border-b border-[#DCE5EE] px-5">
             <Logo />
             <button
               onClick={() => setOpen(false)}
-              className="-mr-2 rounded-md p-2 hover:bg-[#F5F5F7]"
+              className="-mr-2 rounded-md p-2 hover:bg-[#F3F6F9]"
               aria-label="Close menu"
             >
               <X className="h-5 w-5" />
@@ -356,8 +356,8 @@ export function PublicHeader() {
                 key={l.to}
                 to={l.to}
                 onClick={() => setOpen(false)}
-                className={`block border-b border-[#E5E5E7] py-4 text-[16px] font-medium ${
-                  pathname === l.to ? 'text-[#111111]' : 'text-[#6E6E73]'
+                className={`block border-b border-[#DCE5EE] py-4 text-[16px] font-medium ${
+                  pathname === l.to ? 'text-[#243B5A]' : 'text-[#52647A]'
                 }`}
               >
                 {l.label}
@@ -367,7 +367,7 @@ export function PublicHeader() {
               <Link
                 to="/login"
                 onClick={() => setOpen(false)}
-                className="rounded-md bg-[#111111] px-5 py-3 text-center text-[13px] font-medium text-white"
+                className="rounded-md bg-[#243B5A] px-5 py-3 text-center text-[13px] font-medium text-white"
               >
                 Log in
               </Link>
@@ -383,7 +383,7 @@ export function ProtectedRoute({ children, roles, fallback = '/login' }) {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-[13px] text-[#6E6E73]">
+      <div className="flex min-h-screen items-center justify-center text-[13px] text-[#52647A]">
         Loading EntryMate…
       </div>
     );
@@ -406,7 +406,7 @@ function NavigateTo({ to }) {
     window.location.href = to;
   }, [to]);
   return (
-    <div className="flex min-h-screen items-center justify-center text-[13px] text-[#6E6E73]">
+    <div className="flex min-h-screen items-center justify-center text-[13px] text-[#52647A]">
       Redirecting…
     </div>
   );

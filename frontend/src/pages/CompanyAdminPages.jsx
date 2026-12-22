@@ -7,7 +7,7 @@ import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { CompanyRenewalRequests } from '../components/RenewalRequests';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Textarea, Toast, tdCls, thCls, useToast } from '../components/ui';
-import { IN_RUPEE, fmtDate, fmtDateTime, todayISO, statusLabel } from '../utils/format';
+import { IN_RUPEE, fmtDate, fmtDateTime, statusLabel } from '../utils/format';
 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
@@ -67,7 +67,7 @@ export function GatesPage() {
         <Card className="p-4 mb-4 flex flex-wrap items-center gap-3 text-sm">
           <DoorOpen className="h-5 w-5 text-zinc-900" />
           <span className="text-zinc-600">Active gates: <b>{usage.usage.activeGates} / {usage.limits.gates}</b> ({usage.plan?.planName} plan)</span>
-          {atGateLimit && <span className="rounded border border-[#111111] bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-medium text-[#111111]">Gate limit reached</span>}
+          {atGateLimit && <span className="rounded border border-[#243B5A] bg-[#F3F6F9] px-2.5 py-0.5 text-[11px] font-medium text-[#243B5A]">Gate limit reached</span>}
         </Card>
       )}
       <Card>
@@ -88,7 +88,7 @@ export function GatesPage() {
                     <td className={tdCls}>
                       <div className="flex gap-1">
                         <button onClick={() => { setEditing(g); setForm({ gateName: g.gateName, gateType: g.gateType, description: g.description || '', contactInfo: g.contactInfo || '' }); setOpen(true); }} className="rounded-lg bg-zinc-100 p-2 text-zinc-600 hover:bg-zinc-200" title="Edit gate"><Pencil className="h-4 w-4" /></button>
-                        <button onClick={() => toggleStatus(g)} disabled={g.status !== 'active' && atGateLimit} className={`rounded-md border border-[#E5E5E7] bg-white p-1.5 transition-colors ${g.status === 'active' ? 'text-[#991B1B] hover:bg-red-50' : 'text-[#111111] hover:bg-[#F5F5F7] disabled:opacity-40'}`} title={g.status === 'active' ? 'Deactivate gate' : atGateLimit ? 'Gate limit reached' : 'Activate gate'}>
+                        <button onClick={() => toggleStatus(g)} disabled={g.status !== 'active' && atGateLimit} className={`rounded-md border border-[#DCE5EE] bg-white p-1.5 transition-colors ${g.status === 'active' ? 'text-[#991B1B] hover:bg-red-50' : 'text-[#243B5A] hover:bg-[#F3F6F9] disabled:opacity-40'}`} title={g.status === 'active' ? 'Deactivate gate' : atGateLimit ? 'Gate limit reached' : 'Activate gate'}>
                           <Power className="h-4 w-4" />
                         </button>
                       </div>
@@ -192,8 +192,8 @@ export function PeoplePage({ security = false }) {
         actions={<Button onClick={() => { setEditing(null); setForm({ ...empty, role: security ? 'security_guard' : 'employee' }); setOpen(true); }}><UserPlus className="h-4 w-4" /> Add {security ? 'Guard' : 'Employee'}</Button>}
       />
       {invitedEmail && (
-        <Card className="p-4 mb-4 bg-[#F5F5F7] border-[#111111]">
-          <p className="text-[13px] text-[#111111]"><b>Invitation sent to {invitedEmail}.</b> They will receive an activation link by email to set their own password and activate their account.</p>
+        <Card className="p-4 mb-4 bg-[#F3F6F9] border-[#243B5A]">
+          <p className="text-[13px] text-[#243B5A]"><b>Invitation sent to {invitedEmail}.</b> They will receive an activation link by email to set their own password and activate their account.</p>
           <Button variant="secondary" className="mt-2" onClick={() => setInvitedEmail('')}>Dismiss</Button>
         </Card>
       )}
@@ -221,14 +221,14 @@ export function PeoplePage({ security = false }) {
                     <td className={tdCls}><span className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${security ? 'bg-white text-zinc-900' : 'bg-zinc-500/10 text-zinc-900'}`}>{roleLabel(u.role)}</span></td>
                     <td className={tdCls}>{u.department || '—'}<div className="text-xs text-zinc-500">{u.designation}</div></td>
                     <td className={tdCls}>
-                      {security ? ((u.assignedGates || []).map((g) => g.gateName || g).join(', ') || <span className="text-[#6E6E73]">No gates assigned</span>)
+                      {security ? ((u.assignedGates || []).map((g) => g.gateName || g).join(', ') || <span className="text-[#52647A]">No gates assigned</span>)
                         : <>{u.employeeId || '—'}<div className="text-xs text-zinc-500">{u.canInviteVisitors ? 'Can invite visitors' : 'Invitations disabled'}</div></>}
                     </td>
                     <td className={tdCls}><Badge status={u.status} /></td>
                     <td className={tdCls}>
                       <div className="flex gap-1">
                         <button onClick={() => { setEditing(u); setForm({ fullName: u.fullName, email: u.email, phone: u.phone || '', role: u.role, employeeId: u.employeeId || '', department: u.department || '', designation: u.designation || '', password: '', assignedGates: (u.assignedGates || []).map((x) => x._id || x), canInviteVisitors: u.canInviteVisitors !== false }); setOpen(true); }} className="rounded-lg bg-zinc-100 p-2 text-zinc-600 hover:bg-zinc-200" title="Edit"><Pencil className="h-4 w-4" /></button>
-                        {me?._id !== u._id && <button onClick={() => toggleStatus(u)} className={`rounded-md border border-[#E5E5E7] bg-white p-1.5 transition-colors ${u.status === 'suspended' ? 'text-[#111111] hover:bg-[#F5F5F7]' : 'text-[#991B1B] hover:bg-red-50'}`} title={u.status === 'suspended' ? 'Reactivate' : 'Suspend (revokes access immediately)'}><Power className="h-3.5 w-3.5" /></button>}
+                        {me?._id !== u._id && <button onClick={() => toggleStatus(u)} className={`rounded-md border border-[#DCE5EE] bg-white p-1.5 transition-colors ${u.status === 'suspended' ? 'text-[#243B5A] hover:bg-[#F3F6F9]' : 'text-[#991B1B] hover:bg-red-50'}`} title={u.status === 'suspended' ? 'Reactivate' : 'Suspend (revokes access immediately)'}><Power className="h-3.5 w-3.5" /></button>}
                       </div>
                     </td>
                   </tr>
@@ -251,13 +251,13 @@ export function PeoplePage({ security = false }) {
               </Select>
             </Field>
             <Field label="Employee ID"><Input value={form.employeeId} onChange={set('employeeId')} placeholder="EMP-010" /></Field>
-            <Field label="Department"><Input value={form.department} onChange={set('department')} placeholder="Engineering" /></Field>
+            <Field label="Department"><Input value={form.department} onChange={set('department')} placeholder="Engineering" list="emp-depts" /><datalist id="emp-depts">{['Engineering', 'Human Resources', 'Sales', 'Finance', 'Operations', 'Security', 'Marketing'].map((d) => <option key={d} value={d} />)}</datalist></Field>
             <Field label="Designation"><Input value={form.designation} onChange={set('designation')} placeholder="Senior Engineer" /></Field>
             <Field label={editing ? 'New password (leave blank to keep)' : 'Password (leave blank to email activation link)'}><Input type="password" autoComplete="new-password" value={form.password} onChange={set('password')} placeholder={editing ? '••••••••' : 'Leave blank to send invite link'} /></Field>
           </div>
           {!security && (
             <label className="flex items-center gap-3 rounded-xl bg-zinc-50 px-4 py-3 cursor-pointer">
-              <input type="checkbox" checked={form.canInviteVisitors} onChange={set('canInviteVisitors')} className="h-4 w-4 accent-[#111111]" />
+              <input type="checkbox" checked={form.canInviteVisitors} onChange={set('canInviteVisitors')} className="h-4 w-4 accent-[#243B5A]" />
               <span className="text-sm"><b>Can create visitor invitations &amp; registration links</b></span>
             </label>
           )}
@@ -266,7 +266,7 @@ export function PeoplePage({ security = false }) {
               <p className="text-[13px] font-semibold text-zinc-600 mb-2">Assigned gates <span className="text-zinc-500 font-normal">(guards can only operate these)</span></p>
               <div className="flex flex-wrap gap-2">
                 {gates.map((g) => (
-                  <button type="button" key={g._id} onClick={() => toggleMulti('assignedGates', g._id)} className={`rounded-md px-3 py-1.5 text-[12px] font-medium border transition-colors ${form.assignedGates.includes(g._id) ? 'bg-[#111111] text-white border-[#111111]' : 'bg-white text-[#6E6E73] border-[#E5E5E7] hover:bg-[#F5F5F7]'}`}>{g.gateName}</button>
+                  <button type="button" key={g._id} onClick={() => toggleMulti('assignedGates', g._id)} className={`rounded-md px-3 py-1.5 text-[12px] font-medium border transition-colors ${form.assignedGates.includes(g._id) ? 'bg-[#243B5A] text-white border-[#243B5A]' : 'bg-white text-[#52647A] border-[#DCE5EE] hover:bg-[#F3F6F9]'}`}>{g.gateName}</button>
                 ))}
                 {!gates.length && <span className="text-xs text-zinc-500">No gates yet — add gates under Gates.</span>}
               </div>
@@ -285,7 +285,7 @@ export function PeoplePage({ security = false }) {
 
 // ---------------- Reports ----------------
 export function ReportsPage() {
-  const [from, setFrom] = useState(todayISO(-29)); const [to, setTo] = useState(todayISO());
+  const [from, setFrom] = useState(''); const [to, setTo] = useState('');
   const [tab, setTab] = useState('overview');
   const [data, setData] = useState(null);
   const [gates, setGates] = useState([]);
@@ -297,7 +297,9 @@ export function ReportsPage() {
 
   const load = useCallback(async () => {
     setBusy(true);
-    const params = { from, to };
+    const params = {};
+    if (from) params.from = from;
+    if (to) params.to = to;
     if (gateFilter) params.gateId = gateFilter;
     if (statusFilter) params.status = statusFilter;
     try {
@@ -305,7 +307,7 @@ export function ReportsPage() {
         client.get('/reports/visitors', { params }).then((r) => r.data.data),
         client.get('/reports/gates', { params }).then((r) => r.data.data),
         client.get('/reports/departments', { params }).then((r) => r.data.data),
-        client.get('/reports/guards', { params: { from, to } }).then((r) => r.data.data),
+        client.get('/reports/guards', { params: { ...(from && { from }), ...(to && { to }) } }).then((r) => r.data.data),
       ]);
       setData({ visitors, gateReports, deptReports, guards });
     } catch (e) { show(apiErrorMessage(e, 'Could not load reports'), 'error'); }
@@ -314,7 +316,9 @@ export function ReportsPage() {
   useEffect(() => { load(); }, [load]);
 
   const download = (kind) => {
-    const params = new URLSearchParams({ from, to, export: kind === 'excel' ? 'tsv' : 'csv' });
+    const params = new URLSearchParams({ export: kind === 'excel' ? 'tsv' : 'csv' });
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
     if (gateFilter) params.set('gateId', gateFilter);
     if (statusFilter) params.set('status', statusFilter);
     client.get(`/reports/visitors?${params.toString()}`, { responseType: 'blob' })
@@ -347,6 +351,11 @@ export function ReportsPage() {
           <Field label="Status"><Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}><option value="">All statuses</option>{['approved', 'pending_approval', 'checked_in', 'checked_out', 'rejected', 'cancelled'].map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}</Select></Field>
         </div>
         <div className="mt-3 flex gap-2">
+          {(from || to || gateFilter || statusFilter) && (
+            <Button type="button" variant="secondary" onClick={() => {
+              setFrom(''); setTo(''); setGateFilter(''); setStatusFilter('');
+            }}>Clear filters</Button>
+          )}
           {['overview', 'gates', 'departments', 'guards'].map((t) => (
             <button key={t} onClick={() => setTab(t)} className={`rounded-full px-4 py-2 text-sm font-semibold capitalize ${tab === t ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`}>{t}</button>
           ))}
@@ -359,7 +368,7 @@ export function ReportsPage() {
           {tab === 'overview' && (
             <div className="space-y-4">
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                <StatCard icon={Users} label="Total visitors" value={data.visitors.total} sub={`${from} → ${to}`} />
+                <StatCard icon={Users} label="Total visitors" value={data.visitors.total} sub={from || to ? `${from || 'Beginning'} → ${to || 'Present'}` : 'All dates'} />
                 <StatCard icon={CheckCircle2} label="Approved" value={data.visitors.byStatus.approved || 0} />
                 <StatCard icon={ClockIcon} label="Checked in / out" value={`${data.visitors.byStatus.checked_in || 0} / ${data.visitors.byStatus.checked_out || 0}`} />
                 <StatCard icon={XIcon} label="Rejected / Cancelled" value={`${data.visitors.byStatus.rejected || 0} / ${data.visitors.byStatus.cancelled || 0}`} />
@@ -462,8 +471,8 @@ export function SubscriptionPage() {
               ['Security staff', data.usage.guards, data.limits.guards],
             ].map(([label, used, limit]) => (
               <div key={label}>
-                <div className="flex justify-between text-[13px]"><span className="font-medium text-[#111111]">{label}</span><span className="font-mono text-[#6E6E73]">{used} / {limit >= 1000 ? 'Custom' : limit}</span></div>
-                <div className="mt-1.5 h-2 rounded-full bg-[#F5F5F7] border border-[#E5E5E7] overflow-hidden"><div className="h-full rounded-full bg-[#111111]" style={{ width: `${pct(used, limit)}%` }} /></div>
+                <div className="flex justify-between text-[13px]"><span className="font-medium text-[#243B5A]">{label}</span><span className="font-mono text-[#52647A]">{used} / {limit >= 1000 ? 'Custom' : limit}</span></div>
+                <div className="mt-1.5 h-2 rounded-full bg-[#F3F6F9] border border-[#DCE5EE] overflow-hidden"><div className="h-full rounded-full bg-[#243B5A]" style={{ width: `${pct(used, limit)}%` }} /></div>
               </div>
             ))}
           </div>
@@ -488,8 +497,8 @@ export function SubscriptionPage() {
         {(data.plans || []).map((p) => {
           const current = data.plan?._id === p._id;
           return (
-            <Card key={p._id} className={`p-5 flex flex-col ${current ? 'border-[#111111] ring-1 ring-[#111111]' : ''}`}>
-              <p className="font-semibold text-[#111111]">{p.planName} {current && <span className="ml-1 rounded bg-[#111111] px-2 py-0.5 font-mono text-[10px] font-medium text-white align-middle">CURRENT</span>}</p>
+            <Card key={p._id} className={`p-5 flex flex-col ${current ? 'border-[#243B5A] ring-1 ring-[#243B5A]' : ''}`}>
+              <p className="font-semibold text-[#243B5A]">{p.planName} {current && <span className="ml-1 rounded bg-[#243B5A] px-2 py-0.5 font-mono text-[10px] font-medium text-white align-middle">CURRENT</span>}</p>
               <p className="mt-2 text-2xl font-bold">{p.isCustom ? 'Custom' : IN_RUPEE(p.monthlyPrice)}<span className="text-sm font-medium text-zinc-500">{p.isCustom ? '' : '/mo'}</span></p>
               <ul className="mt-3 space-y-1.5 text-sm text-zinc-600 flex-1">
                 <li>{p.gateLimit >= 500 ? 'Custom gates' : `${p.gateLimit} gates`} · {p.staffLimit >= 5000 ? 'Custom staff' : `${p.staffLimit} staff`}</li>
@@ -554,7 +563,7 @@ export function CompanySettingsPage() {
   const Toggle = ({ k, label, hint }) => (
     <label className="flex items-start justify-between gap-4 rounded-xl border border-zinc-200 px-4 py-3.5 cursor-pointer hover:bg-zinc-100">
       <span><span className="block text-sm font-semibold text-zinc-900">{label}</span>{hint && <span className="block text-xs text-zinc-500 mt-0.5">{hint}</span>}</span>
-      <input type="checkbox" checked={!!form.settings[k]} onChange={setSetting(k)} className="mt-1 h-4 w-4 shrink-0 accent-[#111111]" />
+      <input type="checkbox" checked={!!form.settings[k]} onChange={setSetting(k)} className="mt-1 h-4 w-4 shrink-0 accent-[#243B5A]" />
     </label>
   );
 

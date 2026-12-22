@@ -652,6 +652,40 @@
   color: var(--ws-ink);
   border-radius: 8px;
 }
+
+.company-dashboard .dashboard-metrics > div,
+.company-dashboard .dashboard-panels > div {
+  border-color: var(--ws-line);
+  background: #fff;
+}
+.company-dashboard .dashboard-metrics .inline-flex,
+.company-dashboard .dashboard-panels .rounded-md.bg-\[\#F5F5F7\] {
+  background: #dce7f1;
+  border-color: #c5d4e2;
+  color: var(--ws-teal);
+}
+.company-dashboard .dashboard-panels h3,
+.company-dashboard .dashboard-panels b {
+  color: var(--ws-ink);
+}
+.company-dashboard .dashboard-panels .border-b,
+.company-dashboard .dashboard-panels .border-t,
+.company-dashboard .dashboard-panels .divide-y > * {
+  border-color: var(--ws-line);
+}
+.company-dashboard .dashboard-hub-card {
+  transition: background-color .18s ease, border-color .18s ease;
+}
+.company-dashboard .dashboard-hub-card:hover {
+  background: var(--ws-wash);
+  border-color: var(--ws-teal);
+}
+.company-dashboard .dashboard-hub-primary {
+  border-color: #8ca9c2;
+}
+@media (prefers-reduced-motion: reduce) {
+  .company-dashboard .dashboard-hub-card { transition: none; }
+}
 .workspace-shell {
   --ws-ink: #243b5a;
   --ws-teal: #416b95;

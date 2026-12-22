@@ -4,7 +4,7 @@ import { ScanLine, KeyRound, Search, UserCheck, Users, History, LogOut as LogOut
 import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Spinner, StatCard, Textarea, Toast, useToast } from '../components/ui';
-import { fmtDate, fmtDateTime, durationMins } from '../utils/format';
+import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying } from '../utils/format';
 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
@@ -33,17 +33,17 @@ function useGuardGates() {
 }
 
 export function GateSelector({ gates, gateId, onChange, compact }) {
-  if (!gates.length) return <div className="rounded-md bg-[#F5F5F7] border border-[#E5E5E7] px-4 py-3 text-[13px] text-[#111111]">No gate is assigned to your account yet. Ask your Company Admin / Supervisor to assign you a gate (Security Team → Edit).</div>;
+  if (!gates.length) return <div className="rounded-md bg-[#F3F6F9] border border-[#DCE5EE] px-4 py-3 text-[13px] text-[#243B5A]">No gate is assigned to your account yet. Ask your Company Admin / Supervisor to assign you a gate (Security Team → Edit).</div>;
   return (
-    <div className="rounded-lg bg-white border border-[#E5E5E7] text-[#111111] px-4 py-3.5 flex flex-wrap items-center gap-3">
-      <DoorOpen className="h-4 w-4 text-[#111111] shrink-0" />
+    <div className="rounded-lg bg-white border border-[#DCE5EE] text-[#243B5A] px-4 py-3.5 flex flex-wrap items-center gap-3">
+      <DoorOpen className="h-4 w-4 text-[#243B5A] shrink-0" />
       <div className="flex-1 min-w-[180px]">
-        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#6E6E73]">You are verifying at</p>
+        <p className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#52647A]">You are verifying at</p>
         <Select value={gateId} onChange={(e) => onChange(e.target.value)} className="mt-1">
           {gates.map((g) => <option key={g._id} value={g._id}>{g.gateName} — {g.locationId?.locationName || 'Location'}{g.status !== 'active' ? ' (inactive)' : ''}</option>)}
         </Select>
       </div>
-      {!compact && gates.length > 1 && <p className="text-[12px] text-[#6E6E73]">Passes are only accepted at their approved gate.</p>}
+      {!compact && gates.length > 1 && <p className="text-[12px] text-[#52647A]">Passes are only accepted at their approved gate.</p>}
     </div>
   );
 }
@@ -65,7 +65,7 @@ export function GuardDashboard() {
         <p className="text-sm text-zinc-500">Hello Guard — verify visitors in seconds.</p>
       </div>
       <GateSelector gates={gates} gateId={gateId} onChange={setGateId} />
-      <Link to="/guard/verify" className="flex items-center justify-center gap-3 rounded-lg bg-[#111111] px-6 py-5 text-white text-[15px] font-medium hover:bg-[#2C2C2E] transition-colors">
+      <Link to="/guard/verify" className="flex items-center justify-center gap-3 rounded-lg bg-[#243B5A] px-6 py-5 text-white text-[15px] font-medium hover:bg-[#304B69] transition-colors">
         <ScanLine className="h-5 w-5" /> Verify Visitor — OTP or QR
       </Link>
       {!data ? <Spinner label="Loading gate activity…" /> : (
@@ -201,26 +201,36 @@ export function GuardVerifyPage() {
         </Card>
       ) : verified ? (
         <Card className="overflow-hidden">
-          <div className="bg-[#111111] text-white px-5 py-4 flex items-center gap-3">
+          <div className="bg-[#243B5A] text-white px-5 py-4 flex items-center gap-3">
             <CheckCircle2 className="h-6 w-6 shrink-0" />
             <div><p className="font-semibold text-[15px] leading-tight">Pass verified — {verified.via === 'otp' ? 'OTP' : 'QR'} match</p><p className="text-[#A1A1AA] text-[12px]">Confirm identity below, then allow entry.</p></div>
           </div>
           <div className="p-5 space-y-4">
             <div className="flex items-center gap-4">
               {verified.visitor?.photograph
-                ? <img src={verified.visitor.photograph} alt="" className="h-14 w-14 rounded-md object-cover border border-[#E5E5E7]" />
-                : <span className="flex h-14 w-14 items-center justify-center rounded-md border border-[#E5E5E7] bg-[#F5F5F7] text-[#111111] text-[16px] font-semibold">{(verified.visitor?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>}
+                ? <img src={verified.visitor.photograph} alt="" className="h-14 w-14 rounded-md object-cover border border-[#DCE5EE]" />
+                : <span className="flex h-14 w-14 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] text-[16px] font-semibold">{(verified.visitor?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>}
               <div className="min-w-0">
-                <p className="text-[18px] font-semibold text-[#111111] truncate">{verified.visitor?.fullName}</p>
-                <p className="text-[13px] text-[#6E6E73]">{verified.visitor?.organization || '—'} · {verified.visitor?.phone}</p>
-                <p className="font-mono text-[11px] text-[#6E6E73]">{verified.referenceId}</p>
+                <p className="text-[18px] font-semibold text-[#243B5A] truncate">{verified.visitor?.fullName}</p>
+                {(verified.visitor?.phone || verified.visitor?.email) && (
+                  <p className="text-[13px] text-[#52647A] font-mono truncate">
+                    {[verified.visitor?.phone, verified.visitor?.email].filter(Boolean).join(' · ')}
+                  </p>
+                )}
+                <p className="font-mono text-[11px] text-[#52647A] mt-0.5">{verified.referenceId}{verified.visitor?.vehicleNumber ? ` · ${verified.visitor.vehicleNumber}` : ''}</p>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3 text-[13px]">
-              <div className="rounded-md border border-[#E5E5E7] bg-[#F5F5F7] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#6E6E73]">Person to meet</p><p className="font-medium text-[#111111] mt-0.5">{verified.host?.fullName} ({verified.host?.department || ''})</p></div>
-              <div className="rounded-md border border-[#E5E5E7] bg-[#F5F5F7] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#6E6E73]">Visit date</p><p className="font-medium text-[#111111] mt-0.5">{fmtDate(verified.visitDate)} {verified.expectedArrival}</p></div>
-              <div className="rounded-md border border-[#E5E5E7] bg-[#F5F5F7] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#6E6E73]">Location / Gate</p><p className="font-medium text-[#111111] mt-0.5">{verified.location?.locationName} / {verified.gate?.gateName}</p></div>
-              <div className="rounded-md border border-[#E5E5E7] bg-[#F5F5F7] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#6E6E73]">Purpose</p><p className="font-medium text-[#111111] mt-0.5">{verified.purpose || '—'}</p></div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13px]">
+              <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#52647A]">Person to meet</p><p className="font-medium text-[#243B5A] mt-0.5">{verified.host?.fullName || '—'}</p></div>
+              <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#52647A]">Visit date</p><p className="font-medium text-[#243B5A] mt-0.5">{fmtDate(verified.visitDate)} {verified.expectedArrival}</p></div>
+              <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#52647A]">Location / Gate</p><p className="font-medium text-[#243B5A] mt-0.5">{verified.location?.locationName} / {verified.gate?.gateName}</p></div>
+              <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#52647A]">Accompanying guests</p><p className="font-medium text-[#243B5A] mt-0.5">{formatAccompanying(verified.accompanyingCount, verified.accompanyingNames, 'None (solo visitor)')}</p></div>
+              {(verified.idProofType || verified.idProofLast4) && (
+                <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#52647A]">ID to cross-check</p><p className="font-medium font-mono text-[#243B5A] mt-0.5">{formatIdProof(verified.idProofType, verified.idProofLast4)}</p></div>
+              )}
+              {verified.assetsCarried && (
+                <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3.5 py-2.5 sm:col-span-2"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#52647A]">Items / equipment declared</p><p className="font-medium text-[#243B5A] mt-0.5">{verified.assetsCarried}</p></div>
+              )}
             </div>
             {error && <div className="rounded-md bg-red-50 border border-red-200 px-4 py-3 text-[13px] font-medium text-[#991B1B] flex gap-2"><XCircle className="h-4 w-4 shrink-0 mt-0.5" />{error}</div>}
             <div className="grid grid-cols-[1fr_auto] gap-2">
@@ -231,9 +241,9 @@ export function GuardVerifyPage() {
         </Card>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-1.5 rounded-md border border-[#E5E5E7] bg-[#F5F5F7] p-1">
-            <button onClick={() => { setMode('otp'); stopScanner(); }} className={`flex items-center justify-center gap-2 rounded py-2.5 text-[13px] font-medium transition-colors ${mode === 'otp' ? 'bg-white border border-[#E5E5E7] text-[#111111]' : 'text-[#6E6E73] hover:text-[#111111]'}`}><KeyRound className="h-4 w-4" /> Enter OTP</button>
-            <button onClick={() => setMode('qr')} className={`flex items-center justify-center gap-2 rounded py-2.5 text-[13px] font-medium transition-colors ${mode === 'qr' ? 'bg-white border border-[#E5E5E7] text-[#111111]' : 'text-[#6E6E73] hover:text-[#111111]'}`}><ScanLine className="h-4 w-4" /> Scan QR Code</button>
+          <div className="grid grid-cols-2 gap-1.5 rounded-md border border-[#DCE5EE] bg-[#F3F6F9] p-1">
+            <button onClick={() => { setMode('otp'); stopScanner(); }} className={`flex items-center justify-center gap-2 rounded py-2.5 text-[13px] font-medium transition-colors ${mode === 'otp' ? 'bg-white border border-[#DCE5EE] text-[#243B5A]' : 'text-[#52647A] hover:text-[#243B5A]'}`}><KeyRound className="h-4 w-4" /> Enter OTP</button>
+            <button onClick={() => setMode('qr')} className={`flex items-center justify-center gap-2 rounded py-2.5 text-[13px] font-medium transition-colors ${mode === 'qr' ? 'bg-white border border-[#DCE5EE] text-[#243B5A]' : 'text-[#52647A] hover:text-[#243B5A]'}`}><ScanLine className="h-4 w-4" /> Scan QR Code</button>
           </div>
 
           {error && (
@@ -285,12 +295,12 @@ export function GuardExpectedPage() {
     try { setItems(await fetchAll('/gate/expected', { gateId })); } catch { setItems([]); }
   }, [gateId]);
   useEffect(() => { load(); }, [load]);
-  const visible = (items || []).filter((inv) => !search || `${inv.visitorId?.fullName} ${inv.visitorId?.phone} ${inv.referenceId}`.toLowerCase().includes(search.toLowerCase()));
+  const visible = (items || []).filter((inv) => !search || `${inv.visitorId?.fullName} ${inv.referenceId}`.toLowerCase().includes(search.toLowerCase()));
   return (
     <div className="space-y-4 max-w-3xl mx-auto">
       <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Expected Visitors Today</h1><p className="text-sm text-zinc-500">{fmtDate(new Date())} at your gate.</p></div>
       <GateSelector gates={gates} gateId={gateId} onChange={setGateId} compact />
-      <div className="relative"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" /><Input placeholder="Search name, phone or reference…" value={search} onChange={(e) => setSearch(e.target.value)} className="!pl-10 !py-3" /></div>
+      <div className="relative"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" /><Input placeholder="Search name or reference…" value={search} onChange={(e) => setSearch(e.target.value)} className="!pl-10 !py-3" /></div>
       <Card>
         {items === null ? <Spinner /> : visible.length === 0 ? (
           <EmptyState icon={Eye} title="Nobody expected" message="Approved visitors for this gate will appear here. Walk-ins can be registered from the Walk-in tab." />
@@ -301,7 +311,7 @@ export function GuardExpectedPage() {
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-500/10 text-zinc-900 text-sm font-bold">{(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>
                 <div className="flex-1 min-w-0">
                   <p className="truncate font-semibold text-zinc-900">{inv.visitorId?.fullName}</p>
-                  <p className="text-xs text-zinc-500 truncate">Meets {inv.hostUserId?.fullName} · {inv.expectedArrival || ''} · {inv.visitorId?.organization || ''}</p>
+                  <p className="text-xs text-zinc-500 truncate">Meets {inv.hostUserId?.fullName}{inv.expectedArrival ? ` · ${inv.expectedArrival}` : ''}</p>
                 </div>
                 <Badge status={inv.approvalStatus} />
                 {inv.approvalStatus === 'approved' && <Link to="/guard/verify"><Button className="!px-3.5 !py-2">Verify</Button></Link>}
@@ -335,7 +345,7 @@ export function GuardInsidePage() {
     } catch (e) { show(apiErrorMessage(e, 'Check-out failed'), 'error'); }
     finally { setBusy(false); }
   };
-  const visible = (items || []).filter((l) => !search || `${l.visitorId?.fullName} ${l.visitorId?.phone}`.toLowerCase().includes(search.toLowerCase()));
+  const visible = (items || []).filter((l) => !search || `${l.visitorId?.fullName} ${l.invitation?.referenceId || ''}`.toLowerCase().includes(search.toLowerCase()));
 
   return (
     <div className="space-y-4 max-w-3xl mx-auto">
@@ -349,10 +359,10 @@ export function GuardInsidePage() {
           <div className="divide-y divide-zinc-200">
             {visible.map((log) => (
               <div key={log._id} className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#E5E5E7] bg-[#F5F5F7] text-[#111111] font-medium text-[12px]">{(log.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] font-medium text-[12px]">{(log.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-zinc-900">{log.visitorId?.fullName} <span className="font-normal text-zinc-500 text-sm">· meets {log.invitation?.hostUserId?.fullName}</span></p>
-                  <p className="text-xs text-zinc-500 flex flex-wrap gap-x-3"><span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{durationMins(log.checkInTime)} · in {fmtDateTime(log.checkInTime)}</span><span>{log.visitorId?.phone}</span><span>{log.invitation?.purpose}</span></p>
+                  <p className="text-xs text-zinc-500 flex flex-wrap gap-x-3"><span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{durationMins(log.checkInTime)} · in {fmtDateTime(log.checkInTime)}</span>{log.visitorId?.phone && <span className="font-mono">{log.visitorId.phone}</span>}{log.invitation?.referenceId && <span className="font-mono">{log.invitation.referenceId}</span>}</p>
                 </div>
                 <Button variant={confirmOut?._id === log._id ? 'danger' : 'dark'} loading={busy && confirmOut?._id === log._id} onClick={() => (confirmOut?._id === log._id ? checkout(log) : setConfirmOut(log))} className="shrink-0">
                   <LogOutIcon className="h-4 w-4" /> {confirmOut?._id === log._id ? 'Tap again to confirm OUT' : 'Check OUT'}
@@ -368,7 +378,8 @@ export function GuardInsidePage() {
 }
 
 export function GuardHistoryPage() {
-  const { gates, gateId, setGateId } = useGuardGates();
+  const { gates } = useGuardGates();
+  const [gateId, setGateId] = useState('');
   const [items, setItems] = useState(null);
   const load = useCallback(async () => {
     try { setItems(await fetchAll('/gate/history', gateId ? { gateId } : {})); } catch { setItems([]); }
@@ -377,7 +388,12 @@ export function GuardHistoryPage() {
   return (
     <div className="space-y-4 max-w-4xl mx-auto">
       <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Visitor History</h1><p className="text-sm text-zinc-500">Every check-in and check-out at your gates.</p></div>
-      <GateSelector gates={gates} gateId={gateId} onChange={setGateId} compact />
+      <Field label="Gate">
+        <Select value={gateId} onChange={(e) => setGateId(e.target.value)}>
+          <option value="">All assigned gates</option>
+          {gates.map((gate) => <option key={gate._id} value={gate._id}>{gate.gateName}</option>)}
+        </Select>
+      </Field>
       <Card>
         {items === null ? <Spinner /> : items.length === 0 ? (
           <EmptyState icon={History} title="No history yet" message="Completed visits at your gates will be listed here." />
@@ -392,7 +408,7 @@ export function GuardHistoryPage() {
                     <td className="px-4 py-3 text-sm text-zinc-600">{l.invitation?.hostUserId?.fullName || '—'}</td>
                     <td className="px-4 py-3 text-sm text-zinc-600">{fmtDateTime(l.checkInTime)}<span className="block text-xs text-zinc-500">by {l.checkedInBy?.fullName}</span></td>
                     <td className="px-4 py-3 text-sm text-zinc-600">{l.checkOutTime ? fmtDateTime(l.checkOutTime) : '—'}<span className="block text-xs text-zinc-500">{l.checkedOutBy ? `by ${l.checkedOutBy.fullName}` : ''}</span></td>
-                    <td className="px-4 py-3"><Badge status={l.status === 'inside' ? 'checked_in' : 'checked_out'}>{l.status === 'inside' ? 'Inside' : 'Out'}</Badge>{l.manualCorrection && <span className="block text-[11px] text-[#6E6E73] mt-1">Manual correction</span>}</td>
+                    <td className="px-4 py-3"><Badge status={l.status === 'inside' ? 'checked_in' : 'checked_out'}>{l.status === 'inside' ? 'Inside' : 'Out'}</Badge>{l.manualCorrection && <span className="block text-[11px] text-[#52647A] mt-1">Manual correction</span>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -449,8 +465,8 @@ export function GuardWalkInPage() {
             </>
           ) : (
             <>
-              <Clock className="mx-auto h-12 w-12 text-[#111111]" />
-              <h2 className="mt-3 text-[18px] font-semibold text-[#111111]">Approval requested</h2>
+              <Clock className="mx-auto h-12 w-12 text-[#243B5A]" />
+              <h2 className="mt-3 text-[18px] font-semibold text-[#243B5A]">Approval requested</h2>
               <p className="mt-1 text-sm text-zinc-600">Reference <b className="font-mono">{result.invitation?.referenceId}</b> · {result.visitor?.fullName} is waiting at your gate.</p>
               <p className="mt-2 text-sm text-zinc-500">The host has been notified. Watch <b>Approvals</b> (host side) — once approved, the visitor will appear under <b>Expected</b> and you can verify & check them in. If the host is nearby, ask them to open EntryMate → Approvals.</p>
             </>

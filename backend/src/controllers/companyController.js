@@ -77,21 +77,35 @@ const updateMyCompany = asyncHandler(async (req, res) => {
 });
 
 const companyDashboard = asyncHandler(async (req, res) => {
-  const today = startOfDay(); const eod = endOfDay();
+  const isAdminWide = ['company_admin', 'super_admin'].includes(req.user.role);
   const base = { companyId: req.companyId };
-  if (req.query.date) { const d = new Date(req.query.date); today.setTime(startOfDay(d).getTime()); eod.setTime(endOfDay(d).getTime()); }
-  const match = { ...base, visitDate: { $gte: today, $lte: eod } };
+  if (!isAdminWide) {
+    if (req.user.role === 'hr_manager') base.$or = [{ hostUserId: req.user._id }, { createdBy: req.user._id }];
+    else base.hostUserId = req.user._id;
+  }
+  const dateMatch = req.query.date
+    ? { visitDate: { $gte: startOfDay(new Date(req.query.date)), $lte: endOfDay(new Date(req.query.date)) } }
+    : {};
+  const match = { ...base, ...dateMatch };
   if (req.query.locationId) match.locationId = req.query.locationId;
   if (req.query.gateId) match.gateId = req.query.gateId;
   if (req.query.status) match.approvalStatus = req.query.status;
-  if (req.query.department) match.department = req.query.department;
+  if (isAdminWide && req.query.department) match.department = req.query.department;
+
+  const insideFilter = isAdminWide
+    ? { companyId: req.companyId, status: 'inside' }
+    : {
+        companyId: req.companyId,
+        status: 'inside',
+        visitorInvitationId: { $in: await VisitorInvitation.find(base).distinct('_id') },
+      };
 
   const [todayTotal, expected, inside, checkedOut, pending, activeLocations, activeGates, recent, locations, gates] = await Promise.all([
     VisitorInvitation.countDocuments(match),
     VisitorInvitation.countDocuments({ ...match, approvalStatus: 'approved' }),
-    VisitorLog.countDocuments({ companyId: req.companyId, status: 'inside' }),
-    VisitorInvitation.countDocuments({ ...base, approvalStatus: 'checked_out', visitDate: { $gte: today, $lte: eod } }),
-    VisitorInvitation.countDocuments({ companyId: req.companyId, approvalStatus: 'pending_approval' }),
+    VisitorLog.countDocuments(insideFilter),
+    VisitorInvitation.countDocuments({ ...base, ...dateMatch, approvalStatus: 'checked_out' }),
+    VisitorInvitation.countDocuments({ ...base, approvalStatus: 'pending_approval' }),
     Location.countDocuments({ companyId: req.companyId, activationStatus: 'active' }),
     Gate.countDocuments({ companyId: req.companyId, status: 'active' }),
     VisitorInvitation.find(base).sort({ createdAt: -1 }).limit(8)
@@ -322,15 +336,23 @@ const createUser = asyncHandler(async (req, res) => {
 
 const listUsers = asyncHandler(async (req, res) => {
   const q = { companyId: req.companyId };
+  const isGuardRole = ['security_guard', 'security_supervisor'].includes(req.user.role);
   if (req.query.role) q.role = req.query.role;
   if (req.query.department) q.department = req.query.department;
   if (req.query.status) q.status = req.query.status;
-  if (req.query.search) q.$or = [{ fullName: { $regex: req.query.search, $options: 'i' } }, { email: { $regex: req.query.search, $options: 'i' } }];
+  if (req.query.search) {
+    q.$or = isGuardRole
+      ? [{ fullName: { $regex: req.query.search, $options: 'i' } }]
+      : [{ fullName: { $regex: req.query.search, $options: 'i' } }, { email: { $regex: req.query.search, $options: 'i' } }];
+  }
   const total = await User.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
-  const users = await User.find(q).sort({ createdAt: -1 }).skip(skip).limit(limit)
-    .select('-passwordHash -refreshTokenHash -passwordResetTokenHash -activationTokenHash')
-    .populate('assignedLocations', 'locationName').populate('assignedGates', 'gateName gateId locationId').lean();
+  const usersQuery = User.find(q).sort({ createdAt: -1 }).skip(skip).limit(limit);
+  const users = isGuardRole
+    ? await usersQuery.select('_id fullName role status department').lean()
+    : await usersQuery
+        .select('-passwordHash -refreshTokenHash -passwordResetTokenHash -activationTokenHash')
+        .populate('assignedLocations', 'locationName').populate('assignedGates', 'gateName gateId locationId').lean();
   sendList(res, users, { page, limit, total, totalPages });
 });
 

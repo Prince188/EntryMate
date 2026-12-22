@@ -2,13 +2,15 @@ const { VisitorInvitation, VisitorLog } = require('../models/Visitor');
 const { ApiError, asyncHandler, startOfDay, endOfDay } = require('../utils/helpers');
 
 function dateRange(req) {
-  const to = endOfDay(req.query.to ? new Date(req.query.to) : new Date());
-  const from = req.query.from ? startOfDay(new Date(req.query.from)) : startOfDay(new Date(to.getTime() - 29 * 24 * 3600 * 1000));
-  return { $gte: from, $lte: to };
+  const range = {};
+  if (req.query.from) range.$gte = startOfDay(new Date(req.query.from));
+  if (req.query.to) range.$lte = endOfDay(new Date(req.query.to));
+  return range;
 }
 function oid(v) { try { return new (require('mongoose').Types.ObjectId)(v); } catch { return v; } }
 function baseQuery(req) {
-  const q = { companyId: oid(req.companyId), visitDate: dateRange(req) };
+  const q = { companyId: oid(req.companyId) };
+  if (req.query.from || req.query.to) q.visitDate = dateRange(req);
   if (req.query.locationId) q.locationId = oid(req.query.locationId);
   if (req.query.gateId) q.gateId = oid(req.query.gateId);
   if (req.query.department) q.department = req.query.department;

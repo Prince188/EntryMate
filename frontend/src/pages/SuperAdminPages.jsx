@@ -114,9 +114,9 @@ export function SuperCompaniesPage() {
                     <td className={tdCls}>{fmtDate(c.createdAt)}</td>
                     <td className={tdCls}>
                       <div className="flex gap-1.5">
-                        <button onClick={() => view(c._id)} className="rounded-md border border-[#E5E5E7] bg-white p-1.5 text-[#111111] hover:bg-[#F5F5F7] transition-colors" title="View company"><Eye className="h-3.5 w-3.5" /></button>
-                        <button onClick={() => { setEditTarget(c); setEditForm({ companyName: c.companyName || '', email: c.email || '', phone: c.phone || '', city: c.city || '', address: c.address || '', state: c.state || '', postalCode: c.postalCode || '' }); }} className="rounded-md border border-[#E5E5E7] bg-white p-1.5 text-[#111111] hover:bg-[#F5F5F7] transition-colors" title="Edit company"><Pencil className="h-3.5 w-3.5" /></button>
-                        <button onClick={() => setToggleTarget(c)} className={`rounded-md border border-[#E5E5E7] bg-white p-1.5 transition-colors ${c.status === 'active' ? 'text-[#991B1B] hover:bg-red-50' : 'text-[#111111] hover:bg-[#F5F5F7]'}`} title={c.status === 'active' ? 'Suspend company' : 'Reactivate company'}><Power className="h-3.5 w-3.5" /></button>
+                        <button onClick={() => view(c._id)} className="rounded-md border border-[#DCE5EE] bg-white p-1.5 text-[#243B5A] hover:bg-[#F3F6F9] transition-colors" title="View company"><Eye className="h-3.5 w-3.5" /></button>
+                        <button onClick={() => { setEditTarget(c); setEditForm({ companyName: c.companyName || '', email: c.email || '', phone: c.phone || '', city: c.city || '', address: c.address || '', state: c.state || '', postalCode: c.postalCode || '' }); }} className="rounded-md border border-[#DCE5EE] bg-white p-1.5 text-[#243B5A] hover:bg-[#F3F6F9] transition-colors" title="Edit company"><Pencil className="h-3.5 w-3.5" /></button>
+                        <button onClick={() => setToggleTarget(c)} className={`rounded-md border border-[#DCE5EE] bg-white p-1.5 transition-colors ${c.status === 'active' ? 'text-[#991B1B] hover:bg-red-50' : 'text-[#243B5A] hover:bg-[#F3F6F9]'}`} title={c.status === 'active' ? 'Suspend company' : 'Reactivate company'}><Power className="h-3.5 w-3.5" /></button>
                       </div>
                     </td>
                   </tr>
@@ -200,18 +200,18 @@ export function SuperCompaniesPage() {
             </div>
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
-                <h4 className="font-semibold text-[#111111] mb-2">Gates ({selected.gates.length})</h4>
+                <h4 className="font-semibold text-[#243B5A] mb-2">Gates ({selected.gates.length})</h4>
                 {selected.gates.map((g) => (
-                  <p key={g._id} className="flex justify-between py-1.5 border-b border-[#E5E5E7]">
-                    <span>{g.gateName} <span className="font-mono text-xs text-[#6E6E73]">{g.gateId}</span></span>
+                  <p key={g._id} className="flex justify-between py-1.5 border-b border-[#DCE5EE]">
+                    <span>{g.gateName} <span className="font-mono text-xs text-[#52647A]">{g.gateId}</span></span>
                     <Badge status={g.status} />
                   </p>
                 ))}
-                {!selected.gates.length && <p className="text-[#6E6E73]">None</p>}
+                {!selected.gates.length && <p className="text-[#52647A]">None</p>}
               </div>
-              <div><h4 className="font-semibold text-[#111111] mb-2">Users ({selected.users.length})</h4><div className="max-h-44 overflow-y-auto">{selected.users.map((u) => <p key={u._id} className="py-1.5 border-b border-[#E5E5E7]"><span className="font-medium text-[#111111]">{u.fullName}</span> <span className="text-xs text-[#6E6E73]">· {u.role.replace(/_/g, ' ')} · {u.email}</span></p>)}</div></div>
+              <div><h4 className="font-semibold text-[#243B5A] mb-2">Users ({selected.users.length})</h4><div className="max-h-44 overflow-y-auto">{selected.users.map((u) => <p key={u._id} className="py-1.5 border-b border-[#DCE5EE]"><span className="font-medium text-[#243B5A]">{u.fullName}</span> <span className="text-xs text-[#52647A]">· {u.role.replace(/_/g, ' ')} · {u.email}</span></p>)}</div></div>
             </div>
-            <div><h4 className="font-semibold text-[#111111] mb-2">Recent visitors</h4>{selected.recentVisitors.map((v) => <p key={v._id} className="flex justify-between py-1.5 border-b border-[#E5E5E7]"><span>{v.visitorId?.fullName} <span className="font-mono text-xs text-[#6E6E73]">{v.referenceId}</span></span><Badge status={v.approvalStatus} /></p>)}{!selected.recentVisitors.length && <p className="text-[#6E6E73]">None</p>}</div>
+            <div><h4 className="font-semibold text-[#243B5A] mb-2">Recent visitors</h4>{selected.recentVisitors.map((v) => <p key={v._id} className="flex justify-between py-1.5 border-b border-[#DCE5EE]"><span>{v.visitorId?.fullName} <span className="font-mono text-xs text-[#52647A]">{v.referenceId}</span></span><Badge status={v.approvalStatus} /></p>)}{!selected.recentVisitors.length && <p className="text-[#52647A]">None</p>}</div>
             <div className="flex justify-end gap-2">
               <Button variant="secondary" onClick={() => setSelected(null)}>Close</Button>
               <Button variant={selected.company.status === 'active' ? 'danger' : 'primary'} onClick={() => { setToggleTarget(selected.company); }}>{selected.company.status === 'active' ? 'Suspend company' : 'Reactivate company'}</Button>
@@ -277,8 +277,8 @@ export function SuperPlansPage() {
           </div>
           <Field label="Features (comma separated)"><Textarea value={form.features} onChange={set('features')} rows={3} /></Field>
           <div className="flex gap-5">
-            <label className="flex items-center gap-2 text-[13px] font-medium text-[#111111]"><input type="checkbox" checked={form.isActive} onChange={set('isActive')} className="h-4 w-4 accent-[#111111]" /> Active (sellable)</label>
-            <label className="flex items-center gap-2 text-[13px] font-medium text-[#111111]"><input type="checkbox" checked={form.isCustom} onChange={set('isCustom')} className="h-4 w-4 accent-[#111111]" /> Custom pricing</label>
+            <label className="flex items-center gap-2 text-[13px] font-medium text-[#243B5A]"><input type="checkbox" checked={form.isActive} onChange={set('isActive')} className="h-4 w-4 accent-[#243B5A]" /> Active (sellable)</label>
+            <label className="flex items-center gap-2 text-[13px] font-medium text-[#243B5A]"><input type="checkbox" checked={form.isCustom} onChange={set('isCustom')} className="h-4 w-4 accent-[#243B5A]" /> Custom pricing</label>
           </div>
           <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" loading={busy}>{editing ? 'Save plan' : 'Create plan'}</Button></div>
         </form>

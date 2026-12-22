@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import client, { apiErrorMessage } from '../api/client';
 import { Badge, Button, Modal, Spinner } from './ui';
-import { fmtDate, fmtDateTime } from '../utils/format';
+import { fmtDate, fmtDateTime, formatIdProof, formatAccompanying } from '../utils/format';
 import { ChevronDown } from 'lucide-react';
 import './link-details-motion.css';
 
@@ -38,6 +38,7 @@ export default function LinkDetailsModal({ id, onClose }) {
               ['Created', fmtDateTime(link.createdAt)],
               ['Expires', fmtDate(link.expiresAt)],
               ['Office', link.locationId?.locationName],
+              ['Default gate', link.gateId?.gateName || 'Auto (primary gate)'],
               ['Submissions', link.submissionCount + ' / ' + link.maxSubmissions],
             ].map(([label, value]) => <div key={label}><dt className="text-xs text-zinc-500">{label}</dt><dd className="font-medium">{value || '—'}</dd></div>)}
           </dl>
@@ -66,7 +67,12 @@ export default function LinkDetailsModal({ id, onClose }) {
                   ['Host', s.hostUserId?.fullName], ['Department', s.department],
                   ['Office', s.locationId?.locationName], ['Gate', s.gateId?.gateName],
                   ['Visit date', fmtDate(s.visitDate)], ['Expected arrival', s.expectedArrival],
-                  ['Expected departure', s.expectedDeparture], ['Purpose', s.purpose],
+                  ['Expected departure', s.expectedDeparture],
+                  ['Accompanying guests', formatAccompanying(s.accompanyingCount, s.accompanyingNames)],
+                  ['ID proof check', formatIdProof(s.idProofType, s.idProofLast4)],
+                  ['Items carried', s.assetsCarried],
+                  ['Policy accepted', s.policyAccepted ? `Yes (${fmtDateTime(s.policyAcceptedAt)})` : 'No'],
+                  ['Purpose', s.purpose],
                   ['Notes', s.notes], ['Rejection reason', s.rejectionReason],
                 ].map(([label, value]) => <div key={label}><dt className="text-xs text-zinc-500">{label}</dt><dd className="break-words">{value || '—'}</dd></div>)}
               </dl>

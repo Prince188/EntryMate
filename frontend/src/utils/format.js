@@ -31,3 +31,25 @@ export const STATUS_LABELS = {
   pending_verification: 'Pending Verification', invited: 'Invited',
 };
 export const statusLabel = (s) => STATUS_LABELS[s] || (s ? s.replace(/_/g, ' ') : '—');
+
+export const ID_PROOF_LABELS = {
+  aadhaar: 'Aadhaar',
+  pan: 'PAN Card',
+  driving_license: 'Driving License',
+  passport: 'Passport',
+  company_id: 'Company ID',
+  other: 'Other Govt ID',
+};
+
+export function formatIdProof(type, last4) {
+  if (!type && !last4) return '—';
+  const label = ID_PROOF_LABELS[type] || type || 'ID';
+  return last4 ? `${label} · •••• ${last4}` : label;
+}
+
+export function formatAccompanying(count, names = [], emptyLabel = '0') {
+  const n = Number(count) || 0;
+  if (n <= 0) return emptyLabel;
+  const list = (names || []).filter(Boolean);
+  return list.length ? `+${n} (${list.join(', ')})` : `+${n}`;
+}

@@ -108,14 +108,14 @@ router.patch('/gates/:id/status', ...companyAdmin, company.setGateStatus);
 // Users
 router.post('/users', ...companyAdmin, company.createUser);
 router.get('/users', ...staffPlusSupervisor, company.listUsers);
-router.get('/users/:id', ...staffPlusSupervisor, company.getUser);
+router.get('/users/:id', ...staff, company.getUser);
 router.patch('/users/:id', ...companyAdmin, company.updateUser);
 router.patch('/users/:id/status', ...companyAdmin, company.setUserStatus);
 
 // ---------- Visitors / invitations / links / approvals ----------
 router.post('/visitors/invitations', ...staff, visitor.createInvitation);
-router.get('/visitors', ...staffPlusSupervisor, visitor.listVisitors);
-router.get('/visitors/:id', ...staffPlusSupervisor, visitor.getVisitor);
+router.get('/visitors', ...staff, visitor.listVisitors);
+router.get('/visitors/:id', ...staff, visitor.getVisitor);
 router.patch('/visitors/:id/cancel', ...staff, visitor.cancelInvitation);
 router.post('/visitors/:id/regenerate-pass', ...staff, visitor.regeneratePass);
 router.patch('/visitors/:id/blacklist', ...adminHr, visitor.setBlacklist);

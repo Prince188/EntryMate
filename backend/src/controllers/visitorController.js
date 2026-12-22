@@ -2,7 +2,7 @@ const { z } = require('zod');
 const Company = require('../models/Company');
 const User = require('../models/User');
 const { Location, Gate } = require('../models/LocationGate');
-const { Visitor, VisitorInvitation, RegistrationLink, GatePass } = require('../models/Visitor');
+const { Visitor, VisitorInvitation, RegistrationLink, GatePass, ID_PROOF_TYPES } = require('../models/Visitor');
 const { Notification } = require('../models/AuditNotification');
 const { ApiError, asyncHandler, audit, paginate, sendList, randomToken, hashWithPepper, sha256, startOfDay, endOfDay } = require('../utils/helpers');
 const { issueGatePass, invalidateGatePass } = require('../services/gatePassService');
@@ -23,6 +23,7 @@ async function findOrCreateVisitor(companyId, { fullName, email = '', phone, org
   else {
     if (organization && !visitor.organization) visitor.organization = organization;
     if (vehicleNumber) visitor.vehicleNumber = vehicleNumber;
+    if (photograph) visitor.photograph = photograph;
     await visitor.save();
   }
   return visitor;
@@ -46,12 +47,21 @@ function canInvite(req) {
   return false;
 }
 
+const PHOTO_DATA_RE = /^$|^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+
 const invitationBody = z.object({
   visitorName: z.string().min(2), visitorEmail: z.string().email().optional().or(z.literal('')),
   visitorPhone: z.string().min(7), visitorOrganization: z.string().optional().default(''),
-  vehicleNumber: z.string().optional().default(''), photograph: z.string().optional().default(''),
-  hostUserId: z.string(), locationId: z.string().optional(), gateId: z.string(),
+  vehicleNumber: z.string().optional().default(''),
+  photograph: z.string().max(450000).regex(PHOTO_DATA_RE, 'Invalid image format').optional().default(''),
+  hostUserId: z.string().optional().default(''), locationId: z.string().optional(), gateId: z.string(),
   department: z.string().optional().default(''), purpose: z.string().optional().default(''),
+  accompanyingCount: z.number().int().min(0).max(20).optional().default(0),
+  accompanyingNames: z.array(z.string().trim().min(1).max(100)).max(20).optional().default([]),
+  idProofType: z.enum(ID_PROOF_TYPES).optional().default(''),
+  idProofLast4: z.string().trim().max(4).optional().default(''),
+  assetsCarried: z.string().trim().max(200).optional().default(''),
+  policyAccepted: z.boolean().optional().default(false),
   notes: z.string().optional().default(''),
   visitDate: z.string(), expectedArrival: z.string().optional().default(''), expectedDeparture: z.string().optional().default(''),
   approveImmediately: z.boolean().optional().default(false),
@@ -75,6 +85,13 @@ async function buildInvitation(req, data, { source = 'manual', createdBy = null,
     companyId: req.companyId, visitorId: visitor._id, referenceId: await nextReferenceId(company.companyCode),
     hostUserId: host._id, locationId: loc._id, gateId: gate._id,
     department: data.department || host.department || '', purpose: data.purpose,
+    accompanyingCount: data.accompanyingCount || 0,
+    accompanyingNames: (data.accompanyingNames || []).slice(0, data.accompanyingCount || 0),
+    idProofType: data.idProofType || '',
+    idProofLast4: (data.idProofLast4 || '').toUpperCase(),
+    assetsCarried: data.assetsCarried || '',
+    policyAccepted: Boolean(data.policyAccepted),
+    policyAcceptedAt: data.policyAccepted ? new Date() : null,
     notes: data.notes, visitDate: new Date(data.visitDate),
     expectedArrival: data.expectedArrival, expectedDeparture: data.expectedDeparture,
     approvalStatus: status, invitationSource: source,
@@ -119,6 +136,12 @@ const createInvitation = asyncHandler(async (req, res) => {
     if (company?.settings && company.settings.employeesCanInvite === false) throw new ApiError(403, 'Employee invitations are disabled by your Company Admin.', 'FORBIDDEN');
   }
   const data = invitationBody.parse(req.body);
+  if (req.user.role === 'employee') {
+    data.hostUserId = req.user._id.toString();
+    data.department = req.user.department || '';
+  } else if (!data.hostUserId) {
+    throw new ApiError(400, 'Please select a meeting host', 'HOST_REQUIRED');
+  }
   const source = req.user.role === 'employee' ? 'employee_invite' : 'manual';
   const built = await buildInvitation(req, data, { source });
   await audit(req, 'visitor.invitation_created', 'VisitorInvitation', built.invitation._id, { source, status: built.invitation.approvalStatus });
@@ -134,19 +157,36 @@ const createInvitation = asyncHandler(async (req, res) => {
   });
 });
 
-// GET /visitors  (also invitations list) — scoping by role
+function isCompanyWideViewer(user) {
+  return ['company_admin', 'super_admin'].includes(user?.role);
+}
+
+function ownVisitorScope(user) {
+  if (user.role === 'hr_manager') {
+    return { $or: [{ hostUserId: user._id }, { createdBy: user._id }] };
+  }
+  return { hostUserId: user._id };
+}
+
+function canAccessInvitation(user, inv) {
+  if (isCompanyWideViewer(user)) return true;
+  const uid = user._id.toString();
+  const hostId = (inv.hostUserId?._id || inv.hostUserId)?.toString();
+  const createdById = (inv.createdBy?._id || inv.createdBy)?.toString();
+  if (user.role === 'hr_manager') return hostId === uid || createdById === uid;
+  return hostId === uid;
+}
+
+// GET /visitors  (also invitations list) — only Company Admin sees all; staff see only their own
 const listVisitors = asyncHandler(async (req, res) => {
   const q = { companyId: req.companyId };
-  if (req.user.role === 'employee') q.hostUserId = req.user._id;
-  if (['security_guard', 'security_supervisor'].includes(req.user.role)) {
-    q.gateId = { $in: req.user.assignedGates?.length ? req.user.assignedGates : [] };
-    if (!req.user.assignedGates?.length) q.gateId = { $in: [] };
-  }
+  const adminWide = isCompanyWideViewer(req.user);
+  if (!adminWide) Object.assign(q, ownVisitorScope(req.user));
   if (req.query.status) q.approvalStatus = req.query.status;
   if (req.query.locationId) q.locationId = req.query.locationId;
   if (req.query.gateId) q.gateId = req.query.gateId;
-  if (req.query.department) q.department = req.query.department;
-  if (req.query.hostUserId) q.hostUserId = req.query.hostUserId;
+  if (adminWide && req.query.department) q.department = req.query.department;
+  if (adminWide && req.query.hostUserId) q.hostUserId = req.query.hostUserId;
   if (req.query.date) { const d = new Date(req.query.date); q.visitDate = { $gte: startOfDay(d), $lte: endOfDay(d) }; }
   if (req.query.from || req.query.to) {
     q.visitDate = {};
@@ -155,7 +195,13 @@ const listVisitors = asyncHandler(async (req, res) => {
   }
   if (req.query.search) {
     const visitors = await Visitor.find({ companyId: req.companyId, $or: [{ fullName: { $regex: req.query.search, $options: 'i' } }, { phone: { $regex: req.query.search } }, { email: { $regex: req.query.search, $options: 'i' } }] }).select('_id').lean();
-    q.$or = [{ visitorId: { $in: visitors.map((v) => v._id) } }, { referenceId: { $regex: req.query.search, $options: 'i' } }];
+    const searchOr = [{ visitorId: { $in: visitors.map((v) => v._id) } }, { referenceId: { $regex: req.query.search, $options: 'i' } }];
+    if (q.$or) {
+      q.$and = [{ $or: q.$or }, { $or: searchOr }];
+      delete q.$or;
+    } else {
+      q.$or = searchOr;
+    }
   }
   const total = await VisitorInvitation.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
@@ -179,7 +225,7 @@ const getVisitor = asyncHandler(async (req, res) => {
     .populate('visitorId').populate('hostUserId', 'fullName email phone department designation')
     .populate('locationId').populate('gateId').populate('approvedBy', 'fullName').lean();
   if (!inv) throw new ApiError(404, 'Visitor invitation not found');
-  if (req.user.role === 'employee' && inv.hostUserId?._id?.toString() !== req.user._id.toString()) throw new ApiError(403, 'You can only view your own invitations');
+  if (!canAccessInvitation(req.user, inv)) throw new ApiError(403, 'You can only view your own visitor records');
   const pass = await GatePass.findOne({ visitorInvitationId: inv._id }).lean();
   const { VisitorLog } = require('../models/Visitor');
   const log = await VisitorLog.findOne({ visitorInvitationId: inv._id }).populate('checkedInBy', 'fullName').populate('checkedOutBy', 'fullName').lean();
@@ -191,7 +237,7 @@ const regeneratePass = asyncHandler(async (req, res) => {
   const inv = await VisitorInvitation.findOne({ _id: req.params.id, companyId: req.companyId });
   if (!inv) throw new ApiError(404, 'Invitation not found');
   if (inv.approvalStatus !== 'approved') throw new ApiError(400, 'Only approved invitations can issue a gate pass');
-  if (req.user.role === 'employee' && inv.hostUserId.toString() !== req.user._id.toString()) throw new ApiError(403, 'Not your invitation');
+  if (!canAccessInvitation(req.user, inv)) throw new ApiError(403, 'You can only reissue passes for your own invitations');
   const issued = await afterApproval(inv);
   await audit(req, 'gatepass.regenerated', 'GatePass', issued.pass._id, { referenceId: inv.referenceId });
   res.json({ success: true, data: { otp: issued.otp, qrToken: issued.qrToken, validUntil: issued.pass.validUntil, otpExpiresAt: issued.pass.otpExpiresAt, referenceId: inv.referenceId } });
@@ -201,8 +247,8 @@ const cancelInvitation = asyncHandler(async (req, res) => {
   const inv = await VisitorInvitation.findOne({ _id: req.params.id, companyId: req.companyId });
   if (!inv) throw new ApiError(404, 'Invitation not found');
   if (['checked_in', 'checked_out'].includes(inv.approvalStatus)) throw new ApiError(400, 'This visitor is already inside / completed. Use check-out instead.');
-  if (!['company_admin', 'hr_manager'].includes(req.user.role) && inv.hostUserId.toString() !== req.user._id.toString()) {
-    throw new ApiError(403, 'Only the host, HR or Company Admin can cancel this invitation');
+  if (!canAccessInvitation(req.user, inv)) {
+    throw new ApiError(403, 'Only the host or Company Admin can cancel this invitation');
   }
   inv.approvalStatus = 'cancelled';
   await inv.save();
@@ -221,7 +267,9 @@ const createLink = asyncHandler(async (req, res) => {
   const data = z.object({
     linkName: z.string().optional().default(''),
     locationId: z.string().optional(),
-    assignedApprover: z.string(), hostUserId: z.string().optional(),
+    gateId: z.string().optional().default(''),
+    assignedApprover: z.string().optional().default(''),
+    hostUserId: z.string().optional().default(''),
     department: z.string().optional().default(''), expiresInDays: z.number().min(1).max(90).optional().default(7),
     maxSubmissions: z.number().int().min(1).max(1000).optional().default(1),
   }).parse(req.body);
@@ -230,13 +278,28 @@ const createLink = asyncHandler(async (req, res) => {
     : await getCompanyOffice(req.companyId);
   if (!loc) throw new ApiError(400, 'Office does not belong to your company', 'TENANT_MISMATCH');
   if (loc.activationStatus !== 'active') throw new ApiError(400, 'Registration links can only be created for an active office', 'LOCATION_INACTIVE');
-  const approver = await User.findOne({ _id: data.assignedApprover, companyId: req.companyId });
+  let gate = null;
+  if (data.gateId) {
+    gate = await Gate.findOne({ _id: data.gateId, companyId: req.companyId, locationId: loc._id });
+    if (!gate) throw new ApiError(400, 'Gate does not belong to the selected office', 'GATE_LOCATION_MISMATCH');
+    if (gate.status !== 'active') throw new ApiError(400, 'Selected gate is not active', 'GATE_INACTIVE');
+  }
+  const isEmployee = req.user.role === 'employee';
+  const approverId = isEmployee ? req.user._id.toString() : data.assignedApprover;
+  if (!approverId) throw new ApiError(400, 'Assigned approver is required', 'APPROVER_REQUIRED');
+  const approver = await User.findOne({ _id: approverId, companyId: req.companyId, status: { $ne: 'suspended' } });
   if (!approver) throw new ApiError(400, 'Assigned approver does not belong to your company', 'TENANT_MISMATCH');
+  const hostId = isEmployee ? req.user._id.toString() : (data.hostUserId || approver._id.toString());
+  const host = hostId === approver._id.toString()
+    ? approver
+    : await User.findOne({ _id: hostId, companyId: req.companyId, status: { $ne: 'suspended' } });
+  if (!host) throw new ApiError(400, 'Meeting host does not belong to your company', 'TENANT_MISMATCH');
+  const department = isEmployee ? (req.user.department || '') : (data.department || host.department || '');
   const rawToken = randomToken(32);
   const link = await RegistrationLink.create({
-    companyId: req.companyId, locationId: loc._id, linkName: data.linkName,
+    companyId: req.companyId, locationId: loc._id, gateId: gate?._id || null, linkName: data.linkName,
     createdBy: req.user._id, assignedApprover: approver._id,
-    hostUserId: data.hostUserId || approver._id, department: data.department,
+    hostUserId: host._id, department,
     tokenHash: sha256(rawToken), expiresAt: new Date(Date.now() + data.expiresInDays * 24 * 3600 * 1000),
     maxSubmissions: data.maxSubmissions, submissionCount: 0, status: 'active',
   });
@@ -256,7 +319,7 @@ const listLinks = asyncHandler(async (req, res) => {
     createdDate: z.string().date().optional(),
   }).parse(req.query);
   const q = { companyId: req.companyId };
-  if (req.user.role === 'employee') q.createdBy = req.user._id;
+  if (!isCompanyWideViewer(req.user)) q.$or = [{ createdBy: req.user._id }, { assignedApprover: req.user._id }, { hostUserId: req.user._id }];
   if (approver) {
     const escaped = approver.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const matches = await User.find({ companyId: req.companyId, fullName: { $regex: escaped, $options: 'i' } }).select('_id').lean();
@@ -271,7 +334,7 @@ const listLinks = asyncHandler(async (req, res) => {
   const total = await RegistrationLink.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
   const links = await RegistrationLink.find(q).sort({ createdAt: -1 }).skip(skip).limit(limit)
-    .populate('locationId', 'locationName').populate('assignedApprover', 'fullName').populate('createdBy', 'fullName').lean()
+    .populate('locationId', 'locationName').populate('gateId', 'gateName').populate('assignedApprover', 'fullName').populate('createdBy', 'fullName').lean()
     .then((rows) => rows.map((r) => {
       const status = r.status === 'active' && new Date(r.expiresAt) < new Date() ? 'expired' : (r.submissionCount >= r.maxSubmissions && r.status === 'active' ? 'exhausted' : r.status);
       return { ...r, effectiveStatus: status };
@@ -281,20 +344,21 @@ const listLinks = asyncHandler(async (req, res) => {
 
 const linkSubmissions = asyncHandler(async (req, res) => {
   const linkQuery = { _id: req.params.id, companyId: req.companyId };
-  if (req.user.role === 'employee') linkQuery.createdBy = req.user._id;
+  if (!isCompanyWideViewer(req.user)) linkQuery.$or = [{ createdBy: req.user._id }, { assignedApprover: req.user._id }, { hostUserId: req.user._id }];
   const link = await RegistrationLink.findOne(linkQuery)
     .populate('assignedApprover', 'fullName')
     .populate('locationId', 'locationName')
+    .populate('gateId', 'gateName')
     .populate('createdBy', 'fullName')
-    .select('linkName assignedApprover locationId createdBy createdAt expiresAt maxSubmissions submissionCount status')
+    .select('linkName assignedApprover locationId gateId createdBy createdAt expiresAt maxSubmissions submissionCount status')
     .lean();
   if (!link) throw new ApiError(404, 'Registration link not found');
   const q = { companyId: req.companyId, registrationLinkId: link._id };
   const total = await VisitorInvitation.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
   const submissions = await VisitorInvitation.find(q).sort({ createdAt: -1 }).skip(skip).limit(limit)
-    .select('visitorId referenceId hostUserId locationId gateId department purpose notes visitDate expectedArrival expectedDeparture approvalStatus createdAt approvedAt rejectionReason')
-    .populate('visitorId', 'fullName email phone organization vehicleNumber')
+    .select('visitorId referenceId hostUserId locationId gateId department accompanyingCount accompanyingNames idProofType idProofLast4 assetsCarried policyAccepted policyAcceptedAt purpose notes visitDate expectedArrival expectedDeparture approvalStatus createdAt approvedAt rejectionReason')
+    .populate('visitorId', 'fullName email phone organization vehicleNumber photograph')
     .populate('hostUserId', 'fullName')
     .populate('locationId', 'locationName')
     .populate('gateId', 'gateName')
@@ -324,6 +388,7 @@ const deleteLink = asyncHandler(async (req, res) => {
 const getPublicLink = asyncHandler(async (req, res) => {
   const link = await RegistrationLink.findOne({ tokenHash: sha256(req.params.token) })
     .populate('locationId', 'locationName city activationStatus')
+    .populate('gateId', 'gateName status')
     .populate('hostUserId', 'fullName department')
     .populate('companyId', 'companyName');
   if (!link) throw new ApiError(404, 'This registration link is invalid', 'INVALID_LINK');
@@ -335,7 +400,8 @@ const getPublicLink = asyncHandler(async (req, res) => {
     success: true,
     data: {
       companyName: link.companyId?.companyName, locationName: link.locationId?.locationName,
-      city: link.locationId?.city, hostName: link.hostUserId?.fullName || '',
+      city: link.locationId?.city, gateName: link.gateId?.status === 'active' ? link.gateId.gateName : '',
+      hostName: link.hostUserId?.fullName || '',
       department: link.department || link.hostUserId?.department || '',
       expiresAt: link.expiresAt,
     },
@@ -348,11 +414,28 @@ const submitPublic = asyncHandler(async (req, res) => {
   if (new Date(link.expiresAt) < new Date()) throw new ApiError(410, 'This registration link has expired', 'LINK_EXPIRED');
   if (link.submissionCount >= link.maxSubmissions) throw new ApiError(410, 'This registration link has reached its submission limit', 'LINK_EXHAUSTED');
   const data = z.object({
-    visitorName: z.string().min(2), visitorEmail: z.string().email().optional().or(z.literal('')),
-    visitorPhone: z.string().min(7), visitorOrganization: z.string().optional().default(''),
-    vehicleNumber: z.string().optional().default(''), purpose: z.string().optional().default(''),
-    visitDate: z.string(), expectedArrival: z.string().optional().default(''), expectedDeparture: z.string().optional().default(''),
+    visitorName: z.string().trim().min(2),
+    visitorEmail: z.string().trim().email().optional().or(z.literal('')),
+    visitorPhone: z.string().trim().min(7),
+    visitorOrganization: z.string().trim().optional().default(''),
+    vehicleNumber: z.string().trim().optional().default(''),
+    photograph: z.string().max(450000).regex(PHOTO_DATA_RE, 'Invalid image format').optional().default(''),
+    accompanyingCount: z.coerce.number().int().min(0).max(20).optional().default(0),
+    accompanyingNames: z.array(z.string().trim().max(100)).max(20).optional().default([]),
+    idProofType: z.enum(ID_PROOF_TYPES).optional().default(''),
+    idProofLast4: z.string().trim().max(4).regex(/^[A-Za-z0-9]{0,4}$/, 'Enter only the last 4 alphanumeric characters').optional().default(''),
+    assetsCarried: z.string().trim().max(200).optional().default(''),
+    policyAccepted: z.boolean().optional().default(false),
+    purpose: z.string().trim().optional().default(''),
+    visitDate: z.string(),
+    expectedArrival: z.string().trim().optional().default(''),
+    expectedDeparture: z.string().trim().optional().default(''),
   }).parse(req.body);
+
+  const guestNames = (data.accompanyingNames || []).slice(0, data.accompanyingCount).map((n) => n.trim()).filter(Boolean);
+  if (data.accompanyingCount > 0 && guestNames.length < data.accompanyingCount) {
+    throw new ApiError(400, 'Please enter the full name of each accompanying guest.', 'MISSING_GUEST_NAMES');
+  }
 
   // atomic increment guard against race on shared links
   const claimed = await RegistrationLink.findOneAndUpdate(
@@ -361,8 +444,13 @@ const submitPublic = asyncHandler(async (req, res) => {
   );
   if (!claimed) throw new ApiError(410, 'This registration link has reached its submission limit', 'LINK_EXHAUSTED');
 
-  // Gate: first active gate of the location (link does not specify gate; host/approver confirms at approval time)
-  const gate = await Gate.findOne({ companyId: link.companyId, locationId: link.locationId, status: 'active' }).sort({ createdAt: 1 });
+  // Gate: use the link's configured active gate if set, else fall back to first active gate of the location
+  let gate = link.gateId
+    ? await Gate.findOne({ _id: link.gateId, companyId: link.companyId, locationId: link.locationId, status: 'active' })
+    : null;
+  if (!gate) {
+    gate = await Gate.findOne({ companyId: link.companyId, locationId: link.locationId, status: 'active' }).sort({ createdAt: 1 });
+  }
   if (!gate) throw new ApiError(400, 'No active gate is configured for this location yet. Please contact the company.', 'NO_GATE');
 
   // Simulate req.user as approver for buildInvitation's permission checks by constructing manually:
@@ -371,6 +459,10 @@ const submitPublic = asyncHandler(async (req, res) => {
   const built = await buildInvitation(fakeReq, {
     visitorName: data.visitorName, visitorEmail: data.visitorEmail, visitorPhone: data.visitorPhone,
     visitorOrganization: data.visitorOrganization, vehicleNumber: data.vehicleNumber,
+    photograph: data.photograph,
+    accompanyingCount: data.accompanyingCount, accompanyingNames: guestNames,
+    idProofType: data.idProofType, idProofLast4: data.idProofLast4,
+    assetsCarried: data.assetsCarried, policyAccepted: data.policyAccepted,
     hostUserId: (link.hostUserId || link.assignedApprover).toString(),
     locationId: link.locationId.toString(), gateId: gate._id.toString(),
     department: link.department, purpose: data.purpose,
@@ -415,15 +507,22 @@ function assertCanApprove(req, inv) {
 }
 
 const approve = asyncHandler(async (req, res) => {
+  const { gateId } = z.object({ gateId: z.string().optional() }).parse(req.body || {});
   const inv = await VisitorInvitation.findOne({ _id: req.params.id, companyId: req.companyId });
   if (!inv) throw new ApiError(404, 'Request not found');
   assertCanApprove(req, inv);
+  if (gateId) {
+    const gate = await Gate.findOne({ _id: gateId, companyId: req.companyId, locationId: inv.locationId });
+    if (!gate) throw new ApiError(400, 'Gate does not belong to the visit office', 'GATE_LOCATION_MISMATCH');
+    if (gate.status !== 'active') throw new ApiError(400, 'Selected gate is not active', 'GATE_INACTIVE');
+    inv.gateId = gate._id;
+  }
   inv.approvalStatus = 'approved';
   inv.approvedBy = req.user._id;
   inv.approvedAt = new Date();
   await inv.save();
   const issued = await afterApproval(inv);
-  await audit(req, 'visitor.approved', 'VisitorInvitation', inv._id, { referenceId: inv.referenceId });
+  await audit(req, 'visitor.approved', 'VisitorInvitation', inv._id, { referenceId: inv.referenceId, gateId: inv.gateId });
   res.json({ success: true, data: { invitation: inv, gatePass: { otp: issued.otp, qrToken: issued.qrToken, validUntil: issued.pass.validUntil, otpExpiresAt: issued.pass.otpExpiresAt } } });
 });
 

@@ -20,6 +20,7 @@ visitorSchema.index({ companyId: 1, email: 1 });
 
 const INVITATION_STATUSES = ['draft', 'pending_approval', 'approved', 'rejected', 'cancelled', 'expired', 'checked_in', 'checked_out'];
 const INVITATION_SOURCES = ['manual', 'employee_invite', 'self_registration', 'walk_in'];
+const ID_PROOF_TYPES = ['', 'aadhaar', 'pan', 'driving_license', 'passport', 'company_id', 'other'];
 
 const invitationSchema = new mongoose.Schema(
   {
@@ -31,6 +32,13 @@ const invitationSchema = new mongoose.Schema(
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: 'Location', default: null, index: true },
     gateId: { type: mongoose.Schema.Types.ObjectId, ref: 'Gate', required: true },
     department: { type: String, default: '' },
+    accompanyingCount: { type: Number, default: 0, min: 0, max: 20 },
+    accompanyingNames: { type: [String], default: [] },
+    idProofType: { type: String, enum: ID_PROOF_TYPES, default: '' },
+    idProofLast4: { type: String, default: '' },
+    assetsCarried: { type: String, default: '' },
+    policyAccepted: { type: Boolean, default: false },
+    policyAcceptedAt: { type: Date, default: null },
     purpose: { type: String, default: '' },
     notes: { type: String, default: '' },
     visitDate: { type: Date, required: true },
@@ -64,6 +72,7 @@ const registrationLinkSchema = new mongoose.Schema(
     companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: true, index: true },
     locationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Location', required: true },
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: 'Location', default: null, index: true },
+    gateId: { type: mongoose.Schema.Types.ObjectId, ref: 'Gate', default: null },
     linkName: { type: String, default: '' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     assignedApprover: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -135,4 +144,5 @@ module.exports = {
   VisitorLog: mongoose.model('VisitorLog', visitorLogSchema),
   INVITATION_STATUSES,
   INVITATION_SOURCES,
+  ID_PROOF_TYPES,
 };

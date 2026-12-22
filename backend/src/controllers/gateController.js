@@ -27,13 +27,53 @@ function assertGuardGate(req, gateId) {
   }
 }
 
+const GUARD_VISITOR_SELECT = '_id fullName photograph vehicleNumber phone email';
+const GUARD_VISITOR_FIELDS = '_id fullName photograph vehicleNumber';
+const GUARD_HOST_FIELDS = '_id fullName';
+const GUARD_INVITATION_FIELDS = '_id referenceId hostUserId locationId gateId visitDate expectedArrival approvalStatus accompanyingCount accompanyingNames idProofType idProofLast4 assetsCarried';
+
+function maskPhone(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length <= 3) return '*'.repeat(digits.length);
+  return `${'*'.repeat(digits.length - 3)}${digits.slice(-3)}`;
+}
+
+function maskEmail(email) {
+  const raw = String(email || '').trim();
+  const at = raw.indexOf('@');
+  if (at <= 0) return '';
+  const local = raw.slice(0, at);
+  const domain = raw.slice(at + 1);
+  const maskedLocal = local.length <= 3
+    ? '*'.repeat(local.length)
+    : `${'*'.repeat(local.length - 3)}${local.slice(-3)}`;
+  const dot = domain.lastIndexOf('.');
+  if (dot <= 0) return `${maskedLocal}@${'*'.repeat(domain.length)}`;
+  const host = domain.slice(0, dot);
+  const tld = domain.slice(dot);
+  return `${maskedLocal}@${'*'.repeat(host.length)}${tld}`;
+}
+
+function sanitizeGuardVisitor(v) {
+  if (!v) return null;
+  return {
+    _id: v._id,
+    fullName: v.fullName,
+    photograph: v.photograph || '',
+    vehicleNumber: v.vehicleNumber || '',
+    phone: maskPhone(v.phone),
+    email: maskEmail(v.email),
+  };
+}
+
 async function loadPassContext(req, gate, pass) {
   const inv = await VisitorInvitation.findById(pass.visitorInvitationId);
   if (!inv || inv.companyId.toString() !== req.companyId) throw new ApiError(400, 'Invalid pass', 'INVALID_PASS');
-  const visitor = await Visitor.findById(inv.visitorId);
-  const location = await Location.findById(inv.locationId);
-  const host = await User.findById(inv.hostUserId).select('fullName email phone department');
-  const passGate = await Gate.findById(inv.gateId);
+  const visitor = sanitizeGuardVisitor(await Visitor.findById(inv.visitorId).select(GUARD_VISITOR_SELECT).lean());
+  const location = await Location.findById(inv.locationId).select('_id locationName city activationStatus').lean();
+  const host = await User.findById(inv.hostUserId).select(GUARD_HOST_FIELDS).lean();
+  const passGate = await Gate.findById(inv.gateId).select('_id gateName gateId locationId status').lean();
   return { inv, visitor, location, host, passGate };
 }
 
@@ -98,8 +138,11 @@ const verifyOtp = asyncHandler(async (req, res) => {
     success: true, data: {
       verified: true, via: 'otp', invitationId: ctx.inv._id, referenceId: ctx.inv.referenceId,
       visitor: ctx.visitor, host: ctx.host, location: ctx.location, gate: ctx.passGate,
-      purpose: ctx.inv.purpose, visitDate: ctx.inv.visitDate,
-      expectedArrival: ctx.inv.expectedArrival, expectedDeparture: ctx.inv.expectedDeparture,
+      visitDate: ctx.inv.visitDate, expectedArrival: ctx.inv.expectedArrival,
+      accompanyingCount: ctx.inv.accompanyingCount || 0,
+      accompanyingNames: ctx.inv.accompanyingNames || [],
+      idProofType: ctx.inv.idProofType || '', idProofLast4: ctx.inv.idProofLast4 || '',
+      assetsCarried: ctx.inv.assetsCarried || '',
     },
   });
 });
@@ -123,8 +166,11 @@ const verifyQr = asyncHandler(async (req, res) => {
     success: true, data: {
       verified: true, via: 'qr', invitationId: ctx.inv._id, referenceId: ctx.inv.referenceId,
       visitor: ctx.visitor, host: ctx.host, location: ctx.location, gate: ctx.passGate,
-      purpose: ctx.inv.purpose, visitDate: ctx.inv.visitDate,
-      expectedArrival: ctx.inv.expectedArrival, expectedDeparture: ctx.inv.expectedDeparture,
+      visitDate: ctx.inv.visitDate, expectedArrival: ctx.inv.expectedArrival,
+      accompanyingCount: ctx.inv.accompanyingCount || 0,
+      accompanyingNames: ctx.inv.accompanyingNames || [],
+      idProofType: ctx.inv.idProofType || '', idProofLast4: ctx.inv.idProofLast4 || '',
+      assetsCarried: ctx.inv.assetsCarried || '',
     },
   });
 });
@@ -160,7 +206,7 @@ const checkIn = asyncHandler(async (req, res) => {
   const updated = await VisitorInvitation.findOneAndUpdate(
     { _id: inv._id, approvalStatus: 'approved' },
     { approvalStatus: 'checked_in' }, { new: true }
-  );
+  ).select(GUARD_INVITATION_FIELDS).lean();
   if (!updated) throw new ApiError(400, 'Visitor is already checked in', 'ALREADY_USED');
 
   const log = await VisitorLog.create({
@@ -170,8 +216,8 @@ const checkIn = asyncHandler(async (req, res) => {
   });
   await audit(req, 'gate.check_in', 'VisitorLog', log._id, { referenceId: inv.referenceId, gateId: gate._id, branchId: inv.locationId, via: via || 'otp' }, { branchId: inv.locationId });
 
-  const visitor = await Visitor.findById(inv.visitorId);
-  const host = await User.findById(inv.hostUserId);
+  const visitor = await Visitor.findById(inv.visitorId).select(GUARD_VISITOR_FIELDS).lean();
+  const host = await User.findById(inv.hostUserId).select('fullName email').lean();
   if (host?.email) {
     await sendEmail({
       companyId: req.companyId, recipient: host.email, type: 'visitor_arrived',
@@ -243,11 +289,14 @@ const currentVisitors = asyncHandler(async (req, res) => {
   } else if (gateFilter) q.entryGateId = gateFilter;
   if (req.query.locationId) q.locationId = req.query.locationId;
   const logs = await VisitorLog.find(q).sort({ checkInTime: -1 })
-    .populate('visitorId').populate('entryGateId', 'gateName gateId').populate('exitGateId', 'gateName')
+    .populate('visitorId', GUARD_VISITOR_SELECT).populate('entryGateId', 'gateName gateId').populate('exitGateId', 'gateName')
     .populate('checkedInBy', 'fullName').populate('locationId', 'locationName').lean();
   const invitations = await Promise.all(logs.map(async (log) => {
-    const inv = await VisitorInvitation.findById(log.visitorInvitationId).populate('hostUserId', 'fullName phone department').lean();
-    return { ...log, invitation: inv };
+    const inv = await VisitorInvitation.findById(log.visitorInvitationId)
+      .select(GUARD_INVITATION_FIELDS)
+      .populate('hostUserId', GUARD_HOST_FIELDS)
+      .lean();
+    return { ...log, visitorId: sanitizeGuardVisitor(log.visitorId), invitation: inv };
   }));
   res.json({ success: true, data: invitations });
 });
@@ -266,10 +315,11 @@ const gateDashboard = asyncHandler(async (req, res) => {
   if (req.user.role === 'security_guard' && !gateIds.length) expectedQ.gateId = { $in: [] };
   const [expected, insideCount, recentLogs] = await Promise.all([
     VisitorInvitation.find(expectedQ).sort({ expectedArrival: 1 }).limit(50)
-      .populate('visitorId').populate('hostUserId', 'fullName').populate('gateId', 'gateName').populate('locationId', 'locationName').lean(),
+      .select(GUARD_INVITATION_FIELDS)
+      .populate('visitorId', GUARD_VISITOR_FIELDS).populate('hostUserId', GUARD_HOST_FIELDS).populate('gateId', 'gateName').populate('locationId', 'locationName').lean(),
     VisitorLog.countDocuments({ companyId: req.companyId, status: 'inside', ...(gateIds.length ? { entryGateId: { $in: gateIds } } : {}) }),
     VisitorLog.find({ companyId: req.companyId, ...(gateIds.length ? { entryGateId: { $in: gateIds } } : {}) }).sort({ checkInTime: -1 }).limit(10)
-      .populate('visitorId').populate('entryGateId', 'gateName').populate('checkedInBy', 'fullName').lean(),
+      .populate('visitorId', 'fullName').populate('entryGateId', 'gateName').populate('checkedInBy', 'fullName').lean(),
   ]);
   res.json({ success: true, data: { gates, expectedToday: expected, currentlyInside: insideCount, recentActivity: recentLogs } });
 });
@@ -283,8 +333,9 @@ const expectedVisitors = asyncHandler(async (req, res) => {
     q.gateId = req.query.gateId;
   }
   const items = await VisitorInvitation.find(q).sort({ expectedArrival: 1 })
-    .populate('visitorId').populate('hostUserId', 'fullName').populate('gateId', 'gateName').populate('locationId', 'locationName').lean();
-  res.json({ success: true, data: items });
+    .select(GUARD_INVITATION_FIELDS)
+    .populate('visitorId', GUARD_VISITOR_SELECT).populate('hostUserId', GUARD_HOST_FIELDS).populate('gateId', 'gateName').populate('locationId', 'locationName').lean();
+  res.json({ success: true, data: items.map((inv) => ({ ...inv, visitorId: sanitizeGuardVisitor(inv.visitorId) })) });
 });
 
 const gateHistory = asyncHandler(async (req, res) => {
@@ -297,10 +348,10 @@ const gateHistory = asyncHandler(async (req, res) => {
     if (req.query.to) q.checkInTime.$lte = endOfDay(new Date(req.query.to));
   }
   const logs = await VisitorLog.find(q).sort({ checkInTime: -1 }).limit(200)
-    .populate('visitorId').populate('entryGateId', 'gateName').populate('exitGateId', 'gateName')
+    .populate('visitorId', 'fullName').populate('entryGateId', 'gateName').populate('exitGateId', 'gateName')
     .populate('checkedInBy', 'fullName').populate('checkedOutBy', 'fullName').populate('locationId', 'locationName').lean();
   const data = await Promise.all(logs.map(async (log) => {
-    const inv = await VisitorInvitation.findById(log.visitorInvitationId).select('referenceId purpose hostUserId').populate('hostUserId', 'fullName').lean();
+    const inv = await VisitorInvitation.findById(log.visitorInvitationId).select('referenceId hostUserId').populate('hostUserId', GUARD_HOST_FIELDS).lean();
     return { ...log, invitation: inv };
   }));
   res.json({ success: true, data });
@@ -352,14 +403,29 @@ const createWalkIn = asyncHandler(async (req, res) => {
       companyId: req.companyId, visitorInvitationId: inv._id, visitorId: visitor._id,
       locationId: loc._id, branchId: loc._id, entryGateId: gate._id, checkedInBy: req.user._id, checkInTime: now, status: 'inside',
     });
-    return res.status(201).json({ success: true, message: 'Walk-in auto-approved and checked in', data: { invitation: inv, log, visitor } });
+    return res.status(201).json({
+      success: true,
+      message: 'Walk-in auto-approved and checked in',
+      data: {
+        invitation: { _id: inv._id, referenceId: inv.referenceId, approvalStatus: 'checked_in' },
+        log,
+        visitor: { _id: visitor._id, fullName: visitor.fullName },
+      },
+    });
   }
   await sendEmail({
     companyId: req.companyId, recipient: host.email, type: 'walk_in_approval_request',
     subject: `Walk-in visitor approval — ${visitor.fullName} at ${gate.gateName}`,
     body: `Hello ${host.fullName},\n\n${visitor.fullName} has arrived at ${gate.gateName} (${loc.locationName}) without a prior invitation and is waiting for your approval.\n\nReference: ${inv.referenceId}\nPurpose: ${data.purpose || '-'}\n\nOpen EntryMate → Approvals to approve (the guard can then check them in) or reject.\n\n— EntryMate`, referenceId: inv.referenceId,
   });
-  res.status(201).json({ success: true, message: 'Walk-in approval requested from host', data: { invitation: inv, visitor } });
+  res.status(201).json({
+    success: true,
+    message: 'Walk-in approval requested from host',
+    data: {
+      invitation: { _id: inv._id, referenceId: inv.referenceId, approvalStatus: inv.approvalStatus },
+      visitor: { _id: visitor._id, fullName: visitor.fullName },
+    },
+  });
 });
 
 module.exports = { verifyOtp, verifyQr, checkIn, checkOut, manualCheckOut, currentVisitors, gateDashboard, expectedVisitors, gateHistory, createWalkIn };
