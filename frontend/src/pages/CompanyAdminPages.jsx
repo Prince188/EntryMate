@@ -604,7 +604,7 @@ export function SubscriptionPage() {
         </Card>
       </div>
 
-      <CompanyRenewalRequests />
+      {(!data.cashfreeEnabled || data.plan?.isCustom) && <CompanyRenewalRequests />}
       <h3 className="mt-8 mb-3 text-lg font-bold text-zinc-900">Available plans</h3>
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {(data.plans || []).map((p) => {
@@ -666,13 +666,23 @@ export function SubscriptionPage() {
                 Covered fully by your remaining plan credit — no payment needed.
               </p>
             )}
+            {quote.downgradeBlockers?.length > 0 && (
+              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-[#991B1B]">
+                <p className="font-semibold">This plan cannot be activated until you reduce your active usage:</p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                  {quote.downgradeBlockers.map((blocker) => <li key={blocker}>{blocker}</li>)}
+                </ul>
+              </div>
+            )}
             <p className="text-xs text-[#52647A]">
               New limits: {confirmPlan?.plan?.gateLimit} gate(s), {confirmPlan?.plan?.staffLimit} staff.{' '}
-              {data.cashfreeEnabled && quote.totalAmount > 0
-                ? 'You will be taken to Cashfree secure checkout; your plan activates after payment verification.'
-                : quote.totalAmount <= 0
-                  ? 'Your plan will switch immediately.'
-                  : 'In development without Cashfree keys, the plan updates immediately.'}
+              {quote.downgradeBlockers?.length > 0
+                ? 'Reduce active usage first, then try switching again.'
+                : data.cashfreeEnabled && quote.totalAmount > 0
+                  ? 'You will be taken to Cashfree secure checkout; your plan activates after payment verification.'
+                  : quote.totalAmount <= 0
+                    ? 'Your plan will switch immediately.'
+                    : 'In development without Cashfree keys, the plan updates immediately.'}
             </p>
           </div>
         )}
@@ -680,7 +690,7 @@ export function SubscriptionPage() {
           <Button variant="secondary" onClick={() => setConfirmPlan(null)} disabled={busy}>Cancel</Button>
           <Button
             loading={busy}
-            disabled={quoteLoading || !quote}
+            disabled={quoteLoading || !quote || (quote.downgradeBlockers?.length > 0)}
             onClick={() => confirmPlan && change(confirmPlan.plan, confirmPlan.cycle, confirmPlan.action || 'change_plan')}
           >
             {quote && quote.totalAmount <= 0

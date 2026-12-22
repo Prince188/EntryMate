@@ -47,6 +47,11 @@ const createCheckoutOrder = asyncHandler(async (req, res) => {
   const plan = await SubscriptionPlan.findOne({ slug: planSlug, isActive: true });
   if (!plan) throw new ApiError(404, 'Plan not found', 'PLAN_NOT_FOUND');
   if (plan.isCustom) throw new ApiError(400, 'Custom enterprise plans require contacting sales', 'CUSTOM_PLAN');
+
+  const quote = await quotePlanChange({ companyId: req.companyId, plan, billingCycle, action });
+  if (quote.downgradeBlockers?.length) {
+    throw new ApiError(409, quote.downgradeBlockers.join(' '), 'DOWNGRADE_LIMIT_EXCEEDED');
+  }
   if (!cashfreeService.isCashfreeConfigured()) {
     throw new ApiError(503, 'Cashfree payment gateway is not configured', 'CASHFREE_NOT_CONFIGURED');
   }
@@ -54,7 +59,6 @@ const createCheckoutOrder = asyncHandler(async (req, res) => {
   const company = await Company.findById(req.companyId);
   if (!company) throw new ApiError(404, 'Company not found', 'NOT_FOUND');
 
-  const quote = await quotePlanChange({ companyId: req.companyId, plan, billingCycle, action });
   const companySnapshot = {
     companyName: company.companyName,
     email: company.email,

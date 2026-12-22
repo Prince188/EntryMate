@@ -127,6 +127,7 @@ router.get('/visitors', ...staff, visitor.listVisitors);
 router.get('/visitors/:id', ...staff, visitor.getVisitor);
 router.patch('/visitors/:id/cancel', ...staff, visitor.cancelInvitation);
 router.post('/visitors/:id/regenerate-pass', ...staff, visitor.regeneratePass);
+router.patch('/visitors/:id/reschedule', ...staff, visitor.rescheduleInvitation);
 router.post('/visitors/:id/check-out', ...staff, gate.staffCheckOut);
 router.patch('/visitors/:id/blacklist', ...adminHr, visitor.setBlacklist);
 
@@ -151,6 +152,7 @@ router.post('/gate/verify-qr', ...guardOrSupervisor, otpLimiter, gate.verifyQr);
 router.post('/gate/check-in', ...guardOrSupervisor, gate.checkIn);
 router.post('/gate/check-out', ...guardOrSupervisor, gate.checkOut);
 router.post('/gate/manual-check-out/:id', ...companyAdmin, gate.manualCheckOut);
+router.post('/gate/clear-stale', requireAuth, requireCompany, requireRole('company_admin', 'security_supervisor'), gate.clearStale);
 router.get('/gate/current-visitors', ...guardOrSupervisor, gate.currentVisitors);
 router.get('/gate/expected', ...guardOrSupervisor, gate.expectedVisitors);
 router.get('/gate/history', ...guardOrSupervisor, gate.gateHistory);

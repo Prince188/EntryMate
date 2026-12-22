@@ -6,6 +6,7 @@ const { Visitor, VisitorInvitation, GatePass, VisitorLog, ID_PROOF_TYPES } = req
 const { ApiError, asyncHandler, audit, hashWithPepper, startOfDay, endOfDay } = require('../utils/helpers');
 const { sendEmail } = require('../services/notificationService');
 const { emitScopedVisitorEvents } = require('../services/realtimeService');
+const { expirePastVisits, isOverstayLog } = require('../services/visitLifecycleService');
 
 /**
  * Gate verification rules (PRD §11/§14/§26):
@@ -31,7 +32,7 @@ function assertGuardGate(req, gateId) {
 const GUARD_VISITOR_SELECT = '_id fullName photograph vehicleNumber phone email';
 const GUARD_VISITOR_FIELDS = '_id fullName photograph vehicleNumber';
 const GUARD_HOST_FIELDS = '_id fullName';
-const GUARD_INVITATION_FIELDS = '_id referenceId hostUserId locationId gateId visitDate expectedArrival approvalStatus invitationSource rejectionReason accompanyingCount accompanyingNames idProofType idProofLast4 assetsCarried';
+const GUARD_INVITATION_FIELDS = '_id referenceId hostUserId locationId gateId visitDate expectedArrival expectedDeparture approvalStatus invitationSource rejectionReason accompanyingCount accompanyingNames idProofType idProofLast4 assetsCarried';
 
 function maskPhone(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -480,17 +481,79 @@ const currentVisitors = asyncHandler(async (req, res) => {
   const logs = await VisitorLog.find(q).sort({ checkInTime: -1 })
     .populate('visitorId', GUARD_VISITOR_SELECT).populate('entryGateId', 'gateName gateId').populate('exitGateId', 'gateName')
     .populate('checkedInBy', 'fullName').populate('locationId', 'locationName').lean();
+  const now = new Date();
   const invitations = await Promise.all(logs.map(async (log) => {
     const inv = await VisitorInvitation.findById(log.visitorInvitationId)
       .select(GUARD_INVITATION_FIELDS)
       .populate('hostUserId', GUARD_HOST_FIELDS)
       .lean();
-    return { ...log, visitorId: sanitizeGuardVisitor(log.visitorId), invitation: inv };
+    return {
+      ...log,
+      visitorId: sanitizeGuardVisitor(log.visitorId),
+      invitation: inv,
+      isOverstay: isOverstayLog(log, inv, now),
+    };
   }));
   res.json({ success: true, data: invitations });
 });
 
+// Clear all previous-day visits still marked inside (admin / supervisor only)
+const clearStale = asyncHandler(async (req, res) => {
+  const now = new Date();
+  const staleLogs = await VisitorLog.find({
+    companyId: req.companyId,
+    status: 'inside',
+    checkInTime: { $lt: startOfDay() },
+  });
+  let cleared = 0;
+  for (const stale of staleLogs) {
+    const log = await VisitorLog.findOneAndUpdate(
+      { _id: stale._id, status: 'inside' },
+      {
+        status: 'checked_out',
+        checkOutTime: now,
+        checkedOutBy: req.user._id,
+        manualCorrection: `Previous-day visit cleared by ${req.user.fullName} (${req.user.role.replace(/_/g, ' ')})`,
+      },
+      { new: true }
+    );
+    if (!log) continue;
+    const inv = await VisitorInvitation.findOneAndUpdate(
+      { _id: stale.visitorInvitationId, companyId: req.companyId, approvalStatus: 'checked_in' },
+      { approvalStatus: 'checked_out' },
+      { new: true }
+    );
+    if (!inv) continue;
+    cleared += 1;
+    emitScopedVisitorEvents({
+      companyId: req.companyId,
+      hostUserId: inv.hostUserId,
+      createdBy: inv.createdBy,
+      gateIds: [inv.gateId, log.entryGateId],
+      includeGates: true,
+      staffEvents: ['visitor:updated', 'gate:checked_out'],
+      gateEvents: ['gate:checked_out', 'gate:expected_updated'],
+      payload: {
+        action: 'clear_stale',
+        title: 'Previous-day visit cleared',
+        message: `${inv.referenceId} checked out`,
+        referenceId: inv.referenceId,
+        invitationId: inv._id,
+        gateId: inv.gateId,
+        status: 'checked_out',
+      },
+    });
+  }
+  await audit(req, 'gate.clear_stale', 'VisitorLog', null, { cleared });
+  res.json({
+    success: true,
+    message: `Cleared ${cleared} previous-day visit(s)`,
+    data: { cleared },
+  });
+});
+
 const gateDashboard = asyncHandler(async (req, res) => {
+  await expirePastVisits(req.companyId);
   const assignedGates = req.user.assignedGates || [];
   let gateIds = req.query.gateId ? [req.query.gateId] : (assignedGates.map(String));
   if (req.user.role === 'security_guard') {
@@ -521,6 +584,7 @@ const gateDashboard = asyncHandler(async (req, res) => {
 });
 
 const expectedVisitors = asyncHandler(async (req, res) => {
+  await expirePastVisits(req.companyId);
   const assigned = (req.user.assignedGates || []).map(String);
   const q = {
     companyId: req.companyId,
@@ -689,4 +753,4 @@ const createWalkIn = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { verifyOtp, verifyQr, checkIn, checkOut, manualCheckOut, staffCheckOut, currentVisitors, gateDashboard, expectedVisitors, gateHistory, createWalkIn };
+module.exports = { verifyOtp, verifyQr, checkIn, checkOut, manualCheckOut, staffCheckOut, clearStale, currentVisitors, gateDashboard, expectedVisitors, gateHistory, createWalkIn };

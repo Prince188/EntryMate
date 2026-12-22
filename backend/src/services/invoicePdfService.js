@@ -77,11 +77,16 @@ function streamInvoicePdf(invoice, res) {
 
   doc.fillColor(accent).font('Helvetica-Bold').fontSize(10).text('INVOICE DETAILS', left, y);
   doc.fillColor(ink).font('Helvetica').fontSize(9.5);
+  const gateway = invoice.paymentGateway || 'cashfree';
   const metaRows = [
     ['Invoice number', invoiceNo],
     ['Payment date', fmtDate(invoice.paidAt || invoice.updatedAt || invoice.createdAt)],
-    ['Order ID', invoice.orderId || '—'],
-    ['Cashfree payment ID', invoice.cfPaymentId || '—'],
+    ...(gateway === 'cashfree'
+      ? [
+          ['Order ID', invoice.orderId || '—'],
+          ['Cashfree payment ID', invoice.cfPaymentId || '—'],
+        ]
+      : [['Payment method', gateway === 'manual' ? 'Manual / Offline' : 'Plan credit']]),
     ['Status', String(invoice.status || '').toUpperCase()],
   ];
   let metaY = y + 16;
@@ -177,7 +182,9 @@ function streamInvoicePdf(invoice, res) {
   doc.fillColor(muted).font('Helvetica').fontSize(8);
   const paymentLine = invoice.paymentGateway === 'credit'
     ? `Payment adjusted using unused plan credit.${invoice.creditNote ? ` ${invoice.creditNote}.` : ''} Invoice ${invoiceNo}.`
-    : `Payment received via Cashfree (${invoice.paymentGateway || 'cashfree'}). Order ${invoice.orderId || '—'}${invoice.cfPaymentId ? ` · Payment ${invoice.cfPaymentId}` : ''}.`;
+    : invoice.paymentGateway === 'manual'
+      ? `Payment received via manual / offline settlement. Invoice ${invoiceNo}.`
+      : `Payment received via Cashfree (${invoice.paymentGateway || 'cashfree'}). Order ${invoice.orderId || '—'}${invoice.cfPaymentId ? ` · Payment ${invoice.cfPaymentId}` : ''}.`;
   doc.text(paymentLine, left, footerY + 8, { width: contentWidth });
   doc.text('This is a computer-generated GST tax invoice and does not require a physical signature.', left, footerY + 22, { width: contentWidth });
   doc.fillColor(accent).font('Helvetica-Bold').fontSize(8).text('Thank you for choosing EntryMate.', left, footerY + 38, { width: contentWidth, align: 'right' });

@@ -10,6 +10,7 @@ const { issueGatePass, invalidateGatePass } = require('../services/gatePassServi
 const { sendEmail } = require('../services/notificationService');
 const { emitScopedVisitorEvents, emitToRooms } = require('../services/realtimeService');
 const { getCompanyOffice } = require('./companyController');
+const { expirePastVisits } = require('../services/visitLifecycleService');
 
 async function nextReferenceId(companyCode) {
   const year = new Date().getFullYear();
@@ -216,6 +217,7 @@ function canAccessInvitation(user, inv) {
 
 // GET /visitors  (also invitations list) — only Company Admin sees all; staff see only their own
 const listVisitors = asyncHandler(async (req, res) => {
+  await expirePastVisits(req.companyId);
   const q = { companyId: req.companyId };
   const adminWide = isCompanyWideViewer(req.user);
   if (!adminWide) Object.assign(q, ownVisitorScope(req.user));
@@ -288,6 +290,76 @@ const regeneratePass = asyncHandler(async (req, res) => {
     payload: { action: 'pass_reissued', referenceId: inv.referenceId, invitationId: inv._id },
   });
   res.json({ success: true, data: { otp: issued.otp, qrToken: issued.qrToken, validUntil: issued.pass.validUntil, otpExpiresAt: issued.pass.otpExpiresAt, referenceId: inv.referenceId } });
+});
+
+// Reschedule / change gate for a pending or approved visit
+const rescheduleInvitation = asyncHandler(async (req, res) => {
+  const data = z.object({
+    visitDate: z.string(),
+    expectedArrival: z.string().trim().optional().default(''),
+    expectedDeparture: z.string().trim().optional().default(''),
+    gateId: z.string().optional(),
+  }).parse(req.body || {});
+  const visitDate = new Date(data.visitDate);
+  if (!data.visitDate || Number.isNaN(visitDate.getTime())) {
+    throw new ApiError(400, 'Please select a valid visit date', 'INVALID_DATE');
+  }
+  const inv = await VisitorInvitation.findOne({ _id: req.params.id, companyId: req.companyId });
+  if (!inv) throw new ApiError(404, 'Invitation not found');
+  if (!canAccessInvitation(req.user, inv)) {
+    throw new ApiError(403, 'You can only reschedule your own invitations');
+  }
+  if (!['pending_approval', 'approved'].includes(inv.approvalStatus)) {
+    throw new ApiError(400, `This visit is ${inv.approvalStatus.replace(/_/g, ' ')} and cannot be rescheduled`);
+  }
+  const targetGateId = data.gateId || inv.gateId;
+  const { gate } = await assertLocationGate(req.companyId, inv.locationId, targetGateId);
+  const previousGateId = inv.gateId;
+  inv.visitDate = visitDate;
+  inv.expectedArrival = data.expectedArrival;
+  inv.expectedDeparture = data.expectedDeparture;
+  inv.gateId = gate._id;
+  await inv.save();
+
+  let issued = null;
+  if (inv.approvalStatus === 'approved' && inv.invitationSource !== 'walk_in') {
+    issued = await afterApproval(inv);
+  }
+  const visitor = await Visitor.findById(inv.visitorId).select('fullName').lean();
+  await audit(req, 'visitor.rescheduled', 'VisitorInvitation', inv._id, {
+    referenceId: inv.referenceId,
+    visitDate: inv.visitDate,
+    gateId: inv.gateId,
+    previousGateId,
+  });
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: inv.hostUserId,
+    createdBy: inv.createdBy,
+    gateIds: [previousGateId, inv.gateId],
+    includeGates: true,
+    staffEvents: ['visitor:updated'],
+    gateEvents: ['gate:expected_updated'],
+    payload: {
+      action: 'rescheduled',
+      title: 'Visit rescheduled',
+      message: `${visitor?.fullName || inv.referenceId} rescheduled to ${visitDate.toDateString()}`,
+      referenceId: inv.referenceId,
+      invitationId: inv._id,
+      visitorName: visitor?.fullName || '',
+      gateId: inv.gateId,
+      visitDate: inv.visitDate,
+      status: inv.approvalStatus,
+    },
+  });
+  res.json({
+    success: true,
+    message: 'Visit rescheduled',
+    data: {
+      invitation: inv,
+      ...(issued ? { gatePass: { otp: issued.otp, qrToken: issued.qrToken, validUntil: issued.pass.validUntil, otpExpiresAt: issued.pass.otpExpiresAt } } : {}),
+    },
+  });
 });
 
 const cancelInvitation = asyncHandler(async (req, res) => {
@@ -613,10 +685,24 @@ function assertCanApprove(req, inv) {
 }
 
 const approve = asyncHandler(async (req, res) => {
-  const { gateId } = z.object({ gateId: z.string().optional() }).parse(req.body || {});
+  const { gateId, hostUserId } = z.object({ gateId: z.string().optional(), hostUserId: z.string().optional() }).parse(req.body || {});
   const inv = await VisitorInvitation.findOne({ _id: req.params.id, companyId: req.companyId });
   if (!inv) throw new ApiError(404, 'Request not found');
   assertCanApprove(req, inv);
+  if (hostUserId) {
+    const canReassignHost = ['company_admin', 'super_admin'].includes(req.user.role) || isHrOrManager(req.user.role);
+    if (!canReassignHost) {
+      throw new ApiError(403, 'Only a Company Admin, HR or Manager can reassign the meeting host', 'FORBIDDEN');
+    }
+    const host = await User.findOne({
+      _id: hostUserId,
+      companyId: req.companyId,
+      status: { $in: ['active', 'invited'] },
+    });
+    if (!host) throw new ApiError(400, 'Selected host is not an active user of your company', 'TENANT_MISMATCH');
+    inv.hostUserId = host._id;
+    inv.department = host.department || '';
+  }
   if (gateId) {
     const gate = await Gate.findOne({ _id: gateId, companyId: req.companyId, locationId: inv.locationId });
     if (!gate) throw new ApiError(400, 'Gate does not belong to the visit office', 'GATE_LOCATION_MISMATCH');
@@ -717,7 +803,7 @@ const setBlacklist = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
-  createInvitation, listVisitors, getVisitor, cancelInvitation, regeneratePass,
+  createInvitation, listVisitors, getVisitor, cancelInvitation, regeneratePass, rescheduleInvitation,
   createLink, listLinks, linkSubmissions, updateLink, deleteLink,
   getPublicLink, submitPublic,
   listPending, approve, reject, setBlacklist,

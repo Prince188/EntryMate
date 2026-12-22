@@ -46,6 +46,7 @@ export function CompanyDashboard() {
   const [exitTarget, setExitTarget] = useState(null);
   const [exiting, setExiting] = useState(false);
   const [approvalBusyId, setApprovalBusyId] = useState('');
+  const [clearingStale, setClearingStale] = useState(false);
   const [rejectTarget, setRejectTarget] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
   const [issuedPass, setIssuedPass] = useState(null);
@@ -77,6 +78,19 @@ export function CompanyDashboard() {
       show(apiErrorMessage(e, 'Could not exit visitor'), 'error');
     } finally {
       setExiting(false);
+    }
+  };
+
+  const clearStale = async () => {
+    setClearingStale(true);
+    try {
+      const { data: res } = await client.post('/gate/clear-stale', {});
+      show(res.message || `Cleared ${res.data?.cleared ?? 0} previous-day visit(s)`);
+      load();
+    } catch (e) {
+      show(apiErrorMessage(e, 'Could not clear previous-day visits'), 'error');
+    } finally {
+      setClearingStale(false);
     }
   };
 
@@ -292,13 +306,20 @@ export function CompanyDashboard() {
                       </p>
                     </div>
                   </div>
-                  <Link
-                    to="/app/visitors?status=checked_in"
-                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[#416B95] px-3.5 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-[#355B80]"
-                  >
-                    {insideCount === 1 ? 'View visitor' : 'View all inside'}
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </Link>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {isAdmin && data.previousDayInside > 0 && (
+                      <Button variant="secondary" className="!px-3 !py-2 !text-[12px]" loading={clearingStale} onClick={clearStale}>
+                        <RefreshCw className="h-3.5 w-3.5" /> Clear previous-day visits
+                      </Button>
+                    )}
+                    <Link
+                      to="/app/visitors?status=checked_in"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[#416B95] px-3.5 py-2 text-[12px] font-semibold text-white transition-colors hover:bg-[#355B80]"
+                    >
+                      {insideCount === 1 ? 'View visitor' : 'View all inside'}
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
                 </div>
                 {insidePreview.length > 0 && (
                   <div className="border-t border-[#D6E4F0] px-5">
@@ -318,9 +339,14 @@ export function CompanyDashboard() {
                                 </span>
                               )}
                               <div className="min-w-0">
-                                <p className="truncate text-[13px] font-semibold text-[#243B5A]">
+                                <p className="flex flex-wrap items-center gap-1.5 truncate text-[13px] font-semibold text-[#243B5A]">
                                   {log.visitorId?.fullName}
                                   {log.visitorId?.organization && <span className="font-normal text-[#52647A]"> · {log.visitorId.organization}</span>}
+                                  {log.isOverstay && (
+                                    <span className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${new Date(log.checkInTime) < new Date(new Date().setHours(0, 0, 0, 0)) ? 'border border-red-200 bg-red-50 text-red-700' : 'border border-amber-200 bg-amber-50 text-amber-800'}`}>
+                                      {new Date(log.checkInTime) < new Date(new Date().setHours(0, 0, 0, 0)) ? 'Previous day' : 'Overdue'}
+                                    </span>
+                                  )}
                                 </p>
                                 <p className="truncate text-[12px] text-[#52647A]">
                                   {isOwnMeeting ? 'Your meeting' : `Meets ${host?.fullName || '—'}`}
@@ -1169,9 +1195,12 @@ export function RegistrationLinksPage() {
 
 // ---------------- Approvals ----------------
 export function ApprovalsPage() {
+  const { user } = useAuth();
   const [items, setItems] = useState(null);
   const [gates, setGates] = useState([]);
+  const [hosts, setHosts] = useState([]);
   const [gateChoices, setGateChoices] = useState({});
+  const [hostChoices, setHostChoices] = useState({});
   const [issuedPass, setIssuedPass] = useState(null);
   const [rejectTarget, setRejectTarget] = useState(null);
   const [reason, setReason] = useState('');
@@ -1181,17 +1210,28 @@ export function ApprovalsPage() {
     try { setItems(await fetchAll('/approvals/pending')); }
     catch (e) { show(apiErrorMessage(e), 'error'); setItems([]); }
   }, [show]);
+  const canReassignHost = ['company_admin', 'super_admin'].includes(user?.role) || isHrOrManager(user?.role);
   useEffect(() => {
     load();
     fetchAll('/gates').then((gts) => setGates(gts.filter((g) => g.status === 'active'))).catch(() => {});
-  }, [load]);
+    if (canReassignHost) {
+      fetchAll('/users')
+        .then((us) => setHosts(us.filter((u) => COMPANY_STAFF_ROLES.includes(u.role) && ['active', 'invited'].includes(u.status))))
+        .catch(() => {});
+    }
+  }, [load, canReassignHost]);
   useSocketEvent(['approval:new', 'approval:decided', 'visitor:updated'], load);
 
   const approve = async (inv) => {
     setBusy(true);
     try {
       const selectedGateId = gateChoices[inv._id] || inv.gateId?._id || inv.gateId;
-      const { data } = await client.post(`/approvals/${inv._id}/approve`, selectedGateId ? { gateId: selectedGateId } : {});
+      const currentHostId = inv.hostUserId?._id || inv.hostUserId || '';
+      const selectedHostId = hostChoices[inv._id] || currentHostId;
+      const payload = {};
+      if (selectedGateId) payload.gateId = selectedGateId;
+      if (selectedHostId && String(selectedHostId) !== String(currentHostId)) payload.hostUserId = selectedHostId;
+      const { data } = await client.post(`/approvals/${inv._id}/approve`, payload);
       if (inv.invitationSource !== 'walk_in' && data.data.gatePass && (data.data.gatePass.otp || data.data.gatePass.qrToken)) {
         show(`Approved ${inv.visitorId?.fullName}. Gate pass issued.`);
         setIssuedPass({ ...data.data.gatePass, referenceId: inv.referenceId, invitation: inv });
@@ -1249,12 +1289,22 @@ export function ApprovalsPage() {
                   </div>
                 </div>
                 <div className="flex flex-col gap-2 shrink-0 lg:w-44">
+                  {canReassignHost && hosts.length > 0 && (
+                    <Select
+                      aria-label="Meeting host"
+                      value={hostChoices[inv._id] || inv.hostUserId?._id || inv.hostUserId || ''}
+                      onChange={(e) => setHostChoices((h) => ({ ...h, [inv._id]: e.target.value }))}
+                      className="!py-1.5 !text-xs"
+                    >
+                      {hosts.map((h) => <option key={h._id} value={h._id}>{h.fullName}{h.department ? ` · ${h.department}` : ''}</option>)}
+                    </Select>
+                  )}
                   {gates.length > 1 && (
                     <Select
                       aria-label="Entry gate"
                       value={gateChoices[inv._id] || inv.gateId?._id || inv.gateId || ''}
                       onChange={(e) => setGateChoices((g) => ({ ...g, [inv._id]: e.target.value }))}
-                      className="!py-1.5 !text-xs"
+                      className="!py-1.5 text-xs"
                     >
                       {gates.map((g) => <option key={g._id} value={g._id}>{g.gateName}</option>)}
                     </Select>

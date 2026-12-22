@@ -12,6 +12,7 @@ const { sendEmail } = require('../services/notificationService');
 const { emitToRooms, emitCompanyAdmins } = require('../services/realtimeService');
 const { isCashfreeConfigured, cashfreeEnv } = require('../services/cashfreeService');
 const { quotePlanChange, nextInvoiceNumber } = require('../services/billingService');
+const { expirePastVisits, isOverstayLog } = require('../services/visitLifecycleService');
 const { publicUser } = require('./authController');
 
 /**
@@ -81,6 +82,7 @@ const updateMyCompany = asyncHandler(async (req, res) => {
 });
 
 const companyDashboard = asyncHandler(async (req, res) => {
+  await expirePastVisits(req.companyId);
   const isAdminWide = ['company_admin', 'super_admin'].includes(req.user.role);
   const base = { companyId: req.companyId };
   if (!isAdminWide) {
@@ -111,14 +113,15 @@ const companyDashboard = asyncHandler(async (req, res) => {
   if (req.query.locationId) expectedTodayMatch.locationId = req.query.locationId;
   if (req.query.gateId) expectedTodayMatch.gateId = req.query.gateId;
   if (isAdminWide && req.query.department) expectedTodayMatch.department = req.query.department;
+  const expectedMatch = req.query.date ? match : { ...match, visitDate: { $gte: startOfDay() } };
 
   const [
     todayTotal, expected, inside, insideLogs, checkedOut, pending,
     pendingApprovalLogs, expectedTodayCount, expectedTodayList,
-    activeLocations, activeGates, recent, locations, gates,
+    activeLocations, activeGates, recent, locations, gates, previousDayInside,
   ] = await Promise.all([
     VisitorInvitation.countDocuments(match),
-    VisitorInvitation.countDocuments({ ...match, approvalStatus: 'approved' }),
+    VisitorInvitation.countDocuments({ ...expectedMatch, approvalStatus: 'approved' }),
     VisitorLog.countDocuments(insideFilter),
     VisitorLog.find(insideFilter)
       .sort({ checkInTime: -1 })
@@ -157,7 +160,9 @@ const companyDashboard = asyncHandler(async (req, res) => {
       .populate('visitorId').populate('hostUserId', 'fullName').populate('locationId', 'locationName').populate('gateId', 'gateName').lean(),
     Location.find({ companyId: req.companyId }).lean(),
     Gate.find({ companyId: req.companyId }).lean(),
+    VisitorLog.countDocuments({ ...insideFilter, checkInTime: { $lt: startOfDay() } }),
   ]);
+  const now = new Date();
   const insideVisitors = insideLogs.map((log) => {
     const inv = log.visitorInvitationId;
     const hostId = inv?.hostUserId?._id || inv?.hostUserId;
@@ -165,6 +170,7 @@ const companyDashboard = asyncHandler(async (req, res) => {
       ...log,
       invitation: inv || null,
       canExit: isAdminWide || (hostId ? String(hostId) === String(req.user._id) : false),
+      isOverstay: isOverstayLog(log, inv, now),
     };
   });
   const pendingApprovalList = pendingApprovalLogs.map((inv) => {
@@ -184,6 +190,7 @@ const companyDashboard = asyncHandler(async (req, res) => {
       expectedTodayCount,
       expectedTodayList,
       checkedOutToday: checkedOut,
+      previousDayInside,
       activeLocations, activeGates, recentActivity: recent, locations, gates,
     },
   });
@@ -497,10 +504,13 @@ const changePlan = asyncHandler(async (req, res) => {
   const plan = await SubscriptionPlan.findOne({ slug: planSlug, isActive: true });
   if (!plan) throw new ApiError(404, 'Plan not found');
   const months = billingCycle === 'annual' ? 12 : 1;
+  const quote = await quotePlanChange({ companyId: req.companyId, plan, billingCycle, action: 'change_plan' });
+  if (quote.downgradeBlockers?.length) {
+    throw new ApiError(409, quote.downgradeBlockers.join(' '), 'DOWNGRADE_LIMIT_EXCEEDED');
+  }
   if (isCashfreeConfigured()) {
     throw new ApiError(400, 'Complete Cashfree checkout for this plan. Activation happens only after payment verification.', 'PAYMENT_REQUIRED');
   }
-  const quote = await quotePlanChange({ companyId: req.companyId, plan, billingCycle, action: 'change_plan' });
   const company = await Company.findById(req.companyId).lean();
   const sub = await applyPlan(req.companyId, plan, {
     billingCycle, months, paymentStatus: 'paid', subscriptionStatus: 'active', amount: quote.totalAmount,

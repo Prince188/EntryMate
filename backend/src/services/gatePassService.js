@@ -1,6 +1,57 @@
+const QRCode = require('qrcode');
 const { GatePass } = require('../models/Visitor');
 const { generateOtp, hashWithPepper, randomToken } = require('../utils/helpers');
 const { sendEmail } = require('./notificationService');
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildGatePassHtml({ visitor, invitation, company, location, gate, host, otp, otpMinutes, qrDataUrl }) {
+  const visitDate = new Date(invitation.visitDate).toDateString();
+  const arrival = invitation.expectedArrival || '';
+  const rows = [
+    ['Reference', invitation.referenceId],
+    ['Company', company?.companyName || 'EntryMate company'],
+    ['Location', location?.locationName || ''],
+    ['Gate', gate?.gateName || ''],
+    ['Person to meet', host?.fullName || ''],
+    ['Visit date', `${visitDate}${arrival ? ` (${arrival})` : ''}`],
+  ];
+  return `<!DOCTYPE html>
+<html>
+  <body style="margin:0;padding:0;background:#f4f6f9;font-family:Arial,Helvetica,sans-serif;color:#182230;">
+    <div style="max-width:560px;margin:24px auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+      <div style="background:#243b5a;color:#ffffff;padding:20px 24px;">
+        <div style="font-size:18px;font-weight:700;">EntryMate Gate Pass</div>
+        <div style="font-size:13px;opacity:0.85;margin-top:4px;">Your visit is approved</div>
+      </div>
+      <div style="padding:24px;">
+        <p style="margin:0 0 14px;font-size:15px;">Hello <strong>${escapeHtml(visitor?.fullName || 'Visitor')}</strong>,</p>
+        <p style="margin:0 0 18px;font-size:14px;line-height:1.5;">Your visit to <strong>${escapeHtml(company?.companyName || 'EntryMate company')}</strong> is approved. Show the QR code below or provide the OTP at the security gate.</p>
+        <div style="text-align:center;padding:16px;border:1px dashed #cbd5e1;border-radius:10px;background:#f8fafc;">
+          <img src="cid:gatepass-qr" alt="Gate pass QR code" width="200" height="200" style="display:block;margin:0 auto 10px;width:200px;height:200px;" />
+          <div style="font-size:13px;color:#5a6b7e;">Scan at the gate</div>
+          <div style="margin-top:14px;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#5a6b7e;">One-time OTP</div>
+          <div style="font-size:30px;font-weight:700;letter-spacing:0.18em;color:#182230;margin-top:4px;">${escapeHtml(otp)}</div>
+          <div style="font-size:12px;color:#5a6b7e;margin-top:6px;">Valid for ${Number(otpMinutes)} minutes</div>
+        </div>
+        <table style="width:100%;border-collapse:collapse;margin-top:20px;font-size:14px;">
+          ${rows.map(([label, value]) => `<tr><td style="padding:7px 0;color:#5a6b7e;width:40%;border-bottom:1px solid #eef2f6;">${escapeHtml(label)}</td><td style="padding:7px 0;font-weight:600;border-bottom:1px solid #eef2f6;">${escapeHtml(value)}</td></tr>`).join('')}
+        </table>
+        ${qrDataUrl ? `<p style="margin:18px 0 0;font-size:12px;line-height:1.5;color:#5a6b7e;">If the QR image does not display in your email client, you can also open this QR code: <a href="${qrDataUrl}" style="color:#243b5a;">view QR</a>.</p>` : ''}
+        <p style="margin:18px 0 0;font-size:12px;color:#5a6b7e;line-height:1.5;">Please do not share your OTP or QR code with anyone. This pass can be used only once on the visit date.</p>
+      </div>
+      <div style="padding:14px 24px;background:#f8fafc;color:#5a6b7e;font-size:12px;">— EntryMate</div>
+    </div>
+  </body>
+</html>`;
+}
 
 /**
  * Issues (or re-issues) the digital gate pass for an approved invitation.
@@ -48,7 +99,31 @@ async function issueGatePass({ companyId, invitation, visitor, company, location
   ].join('\n');
 
   if (visitor.email) {
-    await sendEmail({ companyId, recipient: visitor.email, subject: `Your EntryMate gate pass — ${invitation.referenceId}`, body, type: 'gate_pass', referenceId: invitation.referenceId });
+    let attachments;
+    let html = '';
+    try {
+      const qrBuffer = await QRCode.toBuffer(qrToken, { type: 'png', width: 360, margin: 2, errorCorrectionLevel: 'M' });
+      attachments = [{
+        filename: 'gatepass-qr.png',
+        content: qrBuffer.toString('base64'),
+        content_type: 'image/png',
+        content_id: 'gatepass-qr',
+      }];
+      const qrDataUrl = `data:image/png;base64,${qrBuffer.toString('base64')}`;
+      html = buildGatePassHtml({ visitor, invitation, company, location, gate, host, otp, otpMinutes, qrDataUrl });
+    } catch (e) {
+      console.error('[EntryMate] Failed to generate gate pass QR image:', e.message);
+    }
+    await sendEmail({
+      companyId,
+      recipient: visitor.email,
+      subject: `Your EntryMate gate pass — ${invitation.referenceId}`,
+      body,
+      html,
+      attachments,
+      type: 'gate_pass',
+      referenceId: invitation.referenceId,
+    });
   }
 
   return { otp, qrToken, pass };

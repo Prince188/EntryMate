@@ -7,6 +7,7 @@ const { Visitor, VisitorInvitation, VisitorLog } = require('../models/Visitor');
 const { AuditLog } = require('../models/AuditNotification');
 const { ApiError, asyncHandler, audit, paginate, sendList, runInTransaction, randomToken, sha256, startOfDay, endOfDay } = require('../utils/helpers');
 const { applyPlan } = require('../services/subscriptionService');
+const { nextInvoiceNumber, calculateInvoiceAmounts } = require('../services/billingService');
 const { platformOverview } = require('../services/platformOverviewService');
 const RenewalRequest = require('../models/RenewalRequest');
 const { ensureCurrentPeriod, recordPeriod, syncCurrentPeriod } = require('../services/subscriptionHistoryService');
@@ -391,6 +392,18 @@ const deleteSubscriptionPeriod = asyncHandler(async (req, res) => {
   res.json({ success: true, data: { restoredPrevious: result.restored } });
 });
 
+function companyInvoiceSnapshot(company) {
+  return {
+    companyName: company?.companyName || '',
+    email: company?.email || '',
+    address: company?.address || '',
+    city: company?.city || '',
+    state: company?.state || '',
+    postalCode: company?.postalCode || '',
+    gstin: company?.gstin || '',
+  };
+}
+
 const assignSubscription = asyncHandler(async (req, res) => {
   const { companyId, planId, billingCycle = 'monthly', months = 1, subscriptionStatus = 'active', paymentStatus = 'paid' } =
     z.object({
@@ -403,9 +416,30 @@ const assignSubscription = asyncHandler(async (req, res) => {
   if (!company) throw new ApiError(404, 'Company not found');
   const plan = await SubscriptionPlan.findById(planId);
   if (!plan) throw new ApiError(404, 'Plan not found');
-  const amount = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
-  const sub = await applyPlan(companyId, plan, { billingCycle, months, paymentStatus, subscriptionStatus, amount, carryForward: true });
-  await Invoice.create({ companyId, subscriptionId: sub._id, amount, status: paymentStatus === 'paid' ? 'paid' : 'pending', paidAt: paymentStatus === 'paid' ? new Date() : null });
+  const baseAmount = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
+  const amounts = calculateInvoiceAmounts(baseAmount);
+  const sub = await applyPlan(companyId, plan, { billingCycle, months, paymentStatus, subscriptionStatus, amount: baseAmount, carryForward: true });
+  await Invoice.create({
+    companyId,
+    subscriptionId: sub._id,
+    amount: amounts.totalAmount,
+    status: paymentStatus === 'paid' ? 'paid' : 'pending',
+    paidAt: paymentStatus === 'paid' ? new Date() : null,
+    paymentGateway: 'manual',
+    invoiceNumber: await nextInvoiceNumber(),
+    planId: plan._id,
+    planName: plan.planName,
+    billingCycle,
+    action: 'manual',
+    currency: 'INR',
+    planPrice: amounts.subtotal,
+    creditApplied: 0,
+    subtotal: amounts.subtotal,
+    gstRate: amounts.gstRate,
+    gstAmount: amounts.gstAmount,
+    totalAmount: amounts.totalAmount,
+    companySnapshot: companyInvoiceSnapshot(company),
+  });
   await audit(req, 'admin.subscription_assigned', 'Subscription', sub._id, { planId, billingCycle, months });
   emitCompanyAdmins(companyId, 'company:subscription_updated', { title: 'Subscription updated', message: `${plan.planName} plan assigned`, subscriptionId: sub._id });
   emitSuperAdmin('admin:subscription_updated', { companyId, subscriptionId: sub._id });
@@ -428,14 +462,40 @@ const extendSubscription = asyncHandler(async (req, res) => {
   const lastDay = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 0)).getUTCDate();
   base.setUTCDate(Math.min(day, lastDay));
   sub.endDate = base;
+  const plan = await SubscriptionPlan.findById(sub.planId);
+  if (!plan) throw new ApiError(404, 'Plan not found');
   if (billingCycle && billingCycle !== sub.billingCycle) {
-    const plan = await SubscriptionPlan.findById(sub.planId);
-    if (!plan) throw new ApiError(404, 'Plan not found');
     sub.billingCycle = billingCycle;
     if (!plan.isCustom) sub.amount = billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice;
   }
   if (sub.subscriptionStatus === 'expired') sub.subscriptionStatus = 'active';
   await recordPeriod(sub, 'renewal', null, { startDate: periodStart });
+  const company = await Company.findById(sub.companyId);
+  const baseAmount = plan.isCustom
+    ? Number(sub.amount || 0) * months
+    : (sub.billingCycle === 'annual' ? Number(plan.annualPrice || 0) : Number(plan.monthlyPrice || 0)) * months;
+  const amounts = calculateInvoiceAmounts(baseAmount);
+  await Invoice.create({
+    companyId: sub.companyId,
+    subscriptionId: sub._id,
+    amount: amounts.totalAmount,
+    status: 'paid',
+    paidAt: new Date(),
+    paymentGateway: 'manual',
+    invoiceNumber: await nextInvoiceNumber(),
+    planId: plan._id,
+    planName: plan.planName,
+    billingCycle: sub.billingCycle,
+    action: 'renew',
+    currency: 'INR',
+    planPrice: amounts.subtotal,
+    creditApplied: 0,
+    subtotal: amounts.subtotal,
+    gstRate: amounts.gstRate,
+    gstAmount: amounts.gstAmount,
+    totalAmount: amounts.totalAmount,
+    companySnapshot: companyInvoiceSnapshot(company),
+  });
   await audit(req, 'admin.subscription_extended', 'Subscription', sub._id, { months, billingCycle: sub.billingCycle });
   emitCompanyAdmins(sub.companyId, 'company:subscription_updated', { title: 'Subscription extended', message: `Extended by ${months} month(s)`, subscriptionId: sub._id });
   emitSuperAdmin('admin:subscription_updated', { companyId: sub.companyId, subscriptionId: sub._id });

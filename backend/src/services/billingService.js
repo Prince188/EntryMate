@@ -2,7 +2,7 @@ const { Invoice, SubscriptionPlan, Subscription } = require('../models/Subscript
 const Company = require('../models/Company');
 const User = require('../models/User');
 const { ApiError, audit } = require('../utils/helpers');
-const { applyPlan } = require('./subscriptionService');
+const { applyPlan, usageSummary } = require('./subscriptionService');
 const { sendEmail } = require('./notificationService');
 const { emitCompanyAdmins, emitSuperAdmin } = require('./realtimeService');
 
@@ -79,11 +79,36 @@ async function quotePlanChange({ companyId, plan, billingCycle, action = 'change
   const planPrice = Number(billingCycle === 'annual' ? plan.annualPrice : plan.monthlyPrice) || 0;
   let creditAmount = 0;
   let creditNote = '';
+  const downgradeBlockers = [];
   if (action === 'change_plan') {
     const subscription = await Subscription.findOne({ companyId }).populate('planId');
     const proration = calculateProrationCredit(subscription, subscription?.planId, now);
     creditAmount = proration.creditAmount;
     creditNote = proration.creditNote;
+
+    const usage = await usageSummary(companyId);
+    const limits = {
+      locations: Number(plan.locationLimit || 0),
+      gates: Number(plan.gateLimit || 0),
+      staff: Number(plan.staffLimit || 0),
+      guards: Number(plan.guardLimit || 0),
+    };
+    const activeLocations = Number(usage.usage.activeLocations || 0);
+    const activeGates = Number(usage.usage.activeGates || 0);
+    const staff = Number(usage.usage.staff || 0);
+    const guards = Number(usage.usage.guards || 0);
+    if (activeLocations > limits.locations) {
+      downgradeBlockers.push(`Deactivate ${activeLocations - limits.locations} active location(s) before switching to ${plan.planName} (limit: ${limits.locations})`);
+    }
+    if (activeGates > limits.gates) {
+      downgradeBlockers.push(`Deactivate ${activeGates - limits.gates} active gate(s) before switching to ${plan.planName} (limit: ${limits.gates})`);
+    }
+    if (staff > limits.staff) {
+      downgradeBlockers.push(`Remove ${staff - limits.staff} staff member(s) before switching to ${plan.planName} (limit: ${limits.staff})`);
+    }
+    if (guards > limits.guards) {
+      downgradeBlockers.push(`Remove ${guards - limits.guards} security staff member(s) before switching to ${plan.planName} (limit: ${limits.guards})`);
+    }
   }
   const creditApplied = Math.max(0, Math.min(planPrice, creditAmount));
   const netSubtotal = Math.max(0, planPrice - creditApplied);
@@ -96,6 +121,7 @@ async function quotePlanChange({ companyId, plan, billingCycle, action = 'change
     gstRate,
     gstAmount,
     totalAmount,
+    downgradeBlockers,
   };
 }
 
