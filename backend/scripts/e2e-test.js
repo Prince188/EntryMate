@@ -367,6 +367,16 @@ async function main() {
   const biz = plans.find((p) => p.slug === 'business');
   r = await call('POST', '/admin/subscriptions', { token: ST, body: { companyId: companyB._id, planId: biz._id, billingCycle: 'monthly', months: 12, subscriptionStatus: 'active', paymentStatus: 'paid' } });
   check('super admin upgrades Company B to Business plan', r.status === 200 && r.json.data.gateLimitSnapshot === 25, JSON.stringify(r.json).slice(0, 200));
+  const companyBSubId = r.json.data._id;
+  const manualInv = await Invoice.findOne({ companyId: companyB._id, paymentGateway: 'manual', action: 'manual' }).sort({ createdAt: -1 }).lean();
+  const manualPdfRes = manualInv ? await fetch(`${base}/billing/invoices/${manualInv._id}/pdf`, { headers: { Authorization: `Bearer ${ST}` } }) : { status: 0, headers: new Headers(), arrayBuffer: async () => new ArrayBuffer(0) };
+  const manualPdfBuf = Buffer.from(await manualPdfRes.arrayBuffer());
+  check('super admin manual invoice has GST snapshot + downloadable PDF', manualInv?.status === 'paid' && manualInv?.paymentGateway === 'manual' && /^INV-\d{4}-\d{6}$/.test(manualInv?.invoiceNumber || '') && manualInv?.planName === 'Business' && manualInv?.billingCycle === 'monthly' && manualInv?.action === 'manual' && manualInv?.currency === 'INR' && manualInv?.subtotal > 0 && manualInv?.gstRate === 18 && manualInv?.gstAmount > 0 && manualInv?.totalAmount === manualInv.subtotal + manualInv.gstAmount && manualInv?.amount === manualInv.totalAmount && manualInv?.companySnapshot?.companyName === 'Company B Ltd' && manualPdfRes.status === 200 && (manualPdfRes.headers.get('content-type') || '').includes('application/pdf') && manualPdfBuf.slice(0, 5).toString() === '%PDF-' && manualPdfBuf.length > 1000, JSON.stringify({ inv: manualInv, status: manualPdfRes.status, len: manualPdfBuf.length }).slice(0, 420));
+
+  r = await call('PATCH', `/admin/subscriptions/${companyBSubId}/extend`, { token: ST, body: { months: 1 } });
+  const renewalInv = await Invoice.findOne({ companyId: companyB._id, paymentGateway: 'manual', action: 'renew' }).sort({ createdAt: -1 }).lean();
+  check('super admin subscription extension creates manual GST invoice', r.status === 200 && renewalInv?.status === 'paid' && renewalInv?.invoiceNumber?.startsWith('INV-') && renewalInv?.planId && renewalInv?.planName === 'Business' && renewalInv?.billingCycle === 'monthly' && renewalInv?.subtotal > 0 && renewalInv?.gstRate === 18 && renewalInv?.gstAmount > 0 && renewalInv?.totalAmount === renewalInv.subtotal + renewalInv.gstAmount && renewalInv?.companySnapshot?.companyName === 'Company B Ltd', JSON.stringify({ status: r.status, inv: renewalInv }).slice(0, 380));
+
   r = await call('PATCH', `/gates/${gB3._id}/status`, { token: OBT, body: { status: 'active' } });
   check('after upgrade, Company B 3rd gate activates', r.status === 200, JSON.stringify(r.json).slice(0, 180));
 
@@ -532,7 +542,19 @@ async function main() {
     userLimitSnapshot: businessPlan.staffLimit, guardLimitSnapshot: businessPlan.guardLimit,
   }, { new: true });
   r = await call('GET', '/billing/quote?planSlug=starter&billingCycle=monthly&action=change_plan', { token: OBT });
-  check('quote fully covered by credit yields zero payable', r.status === 200 && r.json.data.planPrice === 999 && r.json.data.creditApplied === 999 && r.json.data.subtotal === 0 && r.json.data.gstAmount === 0 && r.json.data.totalAmount === 0, JSON.stringify(r.json).slice(0, 280));
+  check('downgrade quote reports active usage blockers', r.status === 200 && Array.isArray(r.json.data.downgradeBlockers) && r.json.data.downgradeBlockers.some((b) => /gate/i.test(b)) && r.json.data.downgradeBlockers.some((b) => /Starter/.test(b)), JSON.stringify(r.json.data?.downgradeBlockers || r.json).slice(0, 260));
+
+  r = await call('POST', '/billing/checkout-order', { token: OBT, body: { planSlug: 'starter', billingCycle: 'monthly', action: 'change_plan' } });
+  check('downgrade checkout-order blocked (409 DOWNGRADE_LIMIT_EXCEEDED)', r.status === 409 && r.json.code === 'DOWNGRADE_LIMIT_EXCEEDED' && /gate/i.test(r.json.message || ''), JSON.stringify(r.json).slice(0, 260));
+
+  r = await call('POST', '/companies/subscription/change-plan', { token: OBT, body: { planSlug: 'starter', billingCycle: 'monthly' } });
+  check('downgrade legacy change-plan blocked (409 DOWNGRADE_LIMIT_EXCEEDED)', r.status === 409 && r.json.code === 'DOWNGRADE_LIMIT_EXCEEDED', JSON.stringify(r.json).slice(0, 260));
+
+  r = await call('PATCH', `/gates/${gB3._id}/status`, { token: OBT, body: { status: 'inactive' } });
+  check('deactivate extra gate so downgrade is allowed', r.status === 200, JSON.stringify(r.json).slice(0, 180));
+
+  r = await call('GET', '/billing/quote?planSlug=starter&billingCycle=monthly&action=change_plan', { token: OBT });
+  check('quote fully covered by credit yields zero payable', r.status === 200 && r.json.data.planPrice === 999 && r.json.data.creditApplied === 999 && r.json.data.subtotal === 0 && r.json.data.gstAmount === 0 && r.json.data.totalAmount === 0 && (r.json.data.downgradeBlockers || []).length === 0, JSON.stringify(r.json).slice(0, 320));
 
   const cfCreateBeforeZero = cfCalls.createOrder.length;
   r = await call('POST', '/billing/checkout-order', { token: OBT, body: { planSlug: 'starter', billingCycle: 'monthly', action: 'change_plan' } });
@@ -645,6 +667,82 @@ async function main() {
   await call('POST', '/gate/check-in', { token: GT, body: { invitationId: admInv.json.data.invitation._id, gateId: visitorGate._id, via: 'otp' } });
   const admExitRes = await call('POST', `/visitors/${admInv.json.data.invitation._id}/check-out`, { token: AT, body: {} });
   check('company admin can exit any inside visitor from dashboard', admExitRes.status === 200 && admExitRes.json.data?.invitation?.approvalStatus === 'checked_out');
+
+  // 20. Past-date expiration, reschedule, host reassignment, overstay + clear-stale
+  const supL = await login('supervisor@abctech.in', 'Demo@123');
+  const SVT = supL.token;
+  const { VisitorInvitation, GatePass, VisitorLog } = require('../src/models/Visitor');
+  const pastDate = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+
+  r = await call('POST', '/visitors/invitations', {
+    token: HT,
+    body: { visitorName: 'Past Visitor List', visitorPhone: '+91 90000 77701', visitorEmail: 'past1@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: pastDate, approveImmediately: true },
+  });
+  const pastInv1Id = r.json.data?.invitation?._id;
+  check('past-dated approved invitation created with active pass', r.status === 201 && r.json.data?.invitation?.approvalStatus === 'approved' && /^\d{6}$/.test(r.json.data?.gatePass?.otp || ''), JSON.stringify(r.json).slice(0, 240));
+  r = await call('GET', '/visitors?limit=100&search=Past%20Visitor%20List', { token: AT });
+  const pastItem1 = r.json.data?.find((x) => x._id === pastInv1Id);
+  const pastPass1 = await GatePass.findOne({ visitorInvitationId: pastInv1Id }).lean();
+  check('listVisitors expires past-dated invitation and its gate pass', r.status === 200 && pastItem1?.approvalStatus === 'expired' && pastPass1?.status === 'expired', JSON.stringify({ status: r.status, inv: pastItem1?.approvalStatus, pass: pastPass1?.status }).slice(0, 220));
+
+  r = await call('POST', '/visitors/invitations', {
+    token: HT,
+    body: { visitorName: 'Past Visitor Dash', visitorPhone: '+91 90000 77702', visitorEmail: 'past2@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: pastDate, approveImmediately: true },
+  });
+  const pastInv2Id = r.json.data?.invitation?._id;
+  const pastDashRes = await call('GET', '/companies/dashboard', { token: AT });
+  const pastInv2Db = await VisitorInvitation.findById(pastInv2Id).lean();
+  const pastPass2 = await GatePass.findOne({ visitorInvitationId: pastInv2Id }).lean();
+  const pastInv2Again = await call('GET', '/visitors?limit=100&search=Past%20Visitor%20Dash', { token: AT });
+  check('company dashboard expires past-dated visit (idempotent) and scopes expected list to today', pastDashRes.status === 200 && pastInv2Db?.approvalStatus === 'expired' && pastPass2?.status === 'expired' && pastInv2Again.status === 200 && pastInv2Again.json.data?.[0]?.approvalStatus === 'expired' && !(pastDashRes.json.data?.expectedTodayList || []).some((x) => x._id === pastInv2Id || x._id === pastInv1Id), JSON.stringify({ dash: pastDashRes.status, inv: pastInv2Db?.approvalStatus, pass: pastPass2?.status }).slice(0, 260));
+
+  // Reschedule approved visit: new pass works, old OTP invalidated
+  r = await call('POST', '/visitors/invitations', {
+    token: HT,
+    body: { visitorName: 'Reschedule Guest', visitorPhone: '+91 90000 77703', visitorEmail: 'resched@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: todayStr, expectedArrival: '10:00', expectedDeparture: '11:00', approveImmediately: true },
+  });
+  const reschedInv = r.json.data?.invitation;
+  const oldReschedOtp = r.json.data?.gatePass?.otp;
+  r = await call('PATCH', `/visitors/${reschedInv._id}/reschedule`, { token: HT, body: { visitDate: todayStr, expectedArrival: '11:30', expectedDeparture: '12:30', gateId: mainGate._id } });
+  const newReschedOtp = r.json.data?.gatePass?.otp;
+  check('reschedule approved visit updates gate/time and reissues pass', r.status === 200 && String(r.json.data?.invitation?.gateId) === String(mainGate._id) && r.json.data?.invitation?.expectedArrival === '11:30' && r.json.data?.invitation?.expectedDeparture === '12:30' && /^\d{6}$/.test(newReschedOtp || '') && newReschedOtp !== oldReschedOtp, JSON.stringify(r.json).slice(0, 320));
+  r = await call('POST', '/gate/verify-otp', { token: SVT, body: { otp: oldReschedOtp, gateId: visitorGate._id } });
+  check('reschedule invalidates old OTP', r.status === 400, JSON.stringify(r.json).slice(0, 180));
+  r = await call('POST', '/gate/verify-otp', { token: SVT, body: { otp: newReschedOtp, gateId: mainGate._id } });
+  check('reschedule new OTP verifies at new gate', r.status === 200 && r.json.data?.verified === true, JSON.stringify(r.json).slice(0, 200));
+
+  // Host reassignment before approval (walk-in hosted by HR, approved as HR reassigning to rohan)
+  const hrUser = users.find((u) => u.email === 'hr@abctech.in');
+  r = await call('POST', '/gate/walk-in', {
+    token: GT,
+    body: { visitorName: 'Reassign Host Guest', visitorPhone: '+91 90000 77704', hostUserId: hrUser._id, locationId: surat._id, gateId: visitorGate._id, purpose: 'Host reassign test' },
+  });
+  const reassignInvId = r.json.data?.invitation?._id;
+  r = await call('POST', `/approvals/${reassignInvId}/approve`, { token: HT, body: { hostUserId: rohan._id } });
+  check('host can be reassigned on approval (updates host + department)', r.status === 200 && String(r.json.data?.invitation?.hostUserId) === String(rohan._id) && r.json.data?.invitation?.department === (rohan.department || ''), JSON.stringify(r.json).slice(0, 280));
+
+  // Overstay flag + clear-stale
+  r = await call('POST', '/visitors/invitations', {
+    token: HT,
+    body: { visitorName: 'Stale Inside Guest', visitorPhone: '+91 90000 77705', visitorEmail: 'stale@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: todayStr, approveImmediately: true },
+  });
+  const staleInvId = r.json.data?.invitation?._id;
+  const staleCheckIn = await call('POST', '/gate/check-in', { token: GT, body: { invitationId: staleInvId, gateId: visitorGate._id, via: 'otp' } });
+  await VisitorLog.updateOne({ visitorInvitationId: staleInvId }, { $set: { checkInTime: new Date(Date.now() - 26 * 3600 * 1000) } });
+  r = await call('GET', '/gate/current-visitors', { token: GT });
+  const staleRec = r.json.data?.find((x) => x.visitorInvitationId === staleInvId);
+  check('current inside list marks previous-day visitor as overstay', staleCheckIn.status === 200 && r.status === 200 && !!staleRec && staleRec.isOverstay === true, JSON.stringify(staleRec && { overstay: staleRec.isOverstay, checkInTime: staleRec.checkInTime }).slice(0, 200));
+  r = await call('GET', '/companies/dashboard', { token: AT });
+  const staleDashRec = r.json.data?.insideVisitors?.find((x) => String(x.visitorInvitationId?._id || x.visitorInvitationId) === String(staleInvId));
+  check('company dashboard marks overstay + counts previous-day inside visitors', r.status === 200 && r.json.data?.previousDayInside >= 1 && staleDashRec?.isOverstay === true, JSON.stringify({ prev: r.json.data?.previousDayInside, overstay: staleDashRec?.isOverstay }).slice(0, 180));
+  r = await call('POST', '/gate/clear-stale', { token: GT, body: {} });
+  check('guard cannot clear stale visits (403)', r.status === 403);
+  const staleOutWait = waitEvent(sockGuard, 'gate:checked_out');
+  r = await call('POST', '/gate/clear-stale', { token: AT, body: {} });
+  const staleOutEvent = await staleOutWait;
+  const staleInvDb = await VisitorInvitation.findById(staleInvId).lean();
+  const staleLogDb = await VisitorLog.findOne({ visitorInvitationId: staleInvId }).lean();
+  check('clear-stale checks out previous-day visitors, audits & emits gate:checked_out', r.status === 200 && r.json.data?.cleared >= 1 && staleInvDb?.approvalStatus === 'checked_out' && staleLogDb?.status === 'checked_out' && !!staleLogDb?.checkOutTime && staleOutEvent?.status === 'checked_out', JSON.stringify({ status: r.status, cleared: r.json.data?.cleared, inv: staleInvDb?.approvalStatus, log: staleLogDb?.status, ev: staleOutEvent?.action }).slice(0, 260));
 
   await new Promise((r) => setTimeout(r, 150));
   check('Socket.IO tenant isolation: Company A received zero ABC events', !tenantALeaked);

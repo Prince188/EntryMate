@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ScanLine, KeyRound, Search, UserCheck, Users, History, LogOut as LogOutIcon, Eye, UserPlus, Camera, CameraOff, CheckCircle2, XCircle, ShieldAlert, Clock, MapPin, DoorOpen, Phone, Building2 } from 'lucide-react';
+import { ScanLine, KeyRound, Search, UserCheck, Users, History, LogOut as LogOutIcon, Eye, UserPlus, Camera, CameraOff, CheckCircle2, XCircle, ShieldAlert, Clock, MapPin, DoorOpen, Phone, Building2, Printer, RefreshCw } from 'lucide-react';
 import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useSocketEvent } from '../context/SocketContext';
-import { Badge, Button, Card, EmptyState, Field, Input, Select, Spinner, StatCard, Textarea, Toast, useToast } from '../components/ui';
+import { Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Spinner, StatCard, Textarea, Toast, useToast } from '../components/ui';
 import AnimatedNumber from '../components/AnimatedNumber';
 import { guardDestinations } from '../components/guardDestinations';
 import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying, ID_PROOF_LABELS, COMPANY_STAFF_ROLES } from '../utils/format';
@@ -12,6 +12,69 @@ import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying, 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
   return data.data || [];
+}
+
+function printBadgeWindow() {
+  document.body.classList.add('printing-badge');
+  const cleanup = () => {
+    document.body.classList.remove('printing-badge');
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  window.print();
+  setTimeout(cleanup, 600);
+}
+
+function GuardBadge({ visitor, hostName, gateName, locationName, checkInTime, referenceId, companyName }) {
+  const initials = (visitor?.fullName || 'Visitor').split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+  return (
+    <div className="print-badge mx-auto w-full max-w-sm rounded-xl border-2 border-[#243B5A] bg-white p-4 text-left shadow-sm">
+      <div className="flex items-center justify-between gap-2 border-b border-[#DCE5EE] pb-2">
+        <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#243B5A]">Visitor Badge</span>
+        <span className="font-mono text-[11px] font-semibold text-[#243B5A]">{referenceId || '—'}</span>
+      </div>
+      <div className="mt-3 flex items-center gap-3">
+        {visitor?.photograph ? (
+          <img src={visitor.photograph} alt="" className="h-20 w-20 shrink-0 rounded-lg border border-[#DCE5EE] object-cover" />
+        ) : (
+          <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-lg border border-[#DCE5EE] bg-[#F3F6F9] text-[20px] font-bold text-[#243B5A]">{initials}</span>
+        )}
+        <div className="min-w-0">
+          <p className="truncate text-[19px] font-bold leading-tight text-[#111111]">{visitor?.fullName || 'Visitor'}</p>
+          <p className="mt-0.5 truncate text-[12px] text-[#52647A]">{visitor?.organization || 'Independent visitor'}</p>
+          {companyName && <p className="mt-1 truncate text-[11px] font-medium text-[#52647A]">{companyName}</p>}
+        </div>
+      </div>
+      <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-2.5 text-[12px]">
+        <div>
+          <p className="text-[9px] font-semibold uppercase tracking-[0.1em] text-[#52647A]">Host</p>
+          <p className="truncate font-semibold text-[#111111]">{hostName || '—'}</p>
+        </div>
+        <div>
+          <p className="text-[9px] font-semibold uppercase tracking-[0.1em] text-[#52647A]">Gate</p>
+          <p className="truncate font-semibold text-[#111111]">{gateName || '—'}</p>
+        </div>
+        <div>
+          <p className="text-[9px] font-semibold uppercase tracking-[0.1em] text-[#52647A]">Check-in time</p>
+          <p className="truncate font-semibold text-[#111111]">{checkInTime ? fmtDateTime(checkInTime) : '—'}</p>
+        </div>
+        <div>
+          <p className="text-[9px] font-semibold uppercase tracking-[0.1em] text-[#52647A]">Location</p>
+          <p className="truncate font-semibold text-[#111111]">{locationName || '—'}</p>
+        </div>
+      </div>
+      <div className="mt-4 flex items-center justify-between gap-2 border-t border-dashed border-[#C5D4E2] pt-2 text-[10px] text-[#52647A]">
+        <span>Reference ID</span>
+        <span className="font-mono font-semibold text-[#111111]">{referenceId || '—'}</span>
+      </div>
+    </div>
+  );
+}
+
+function isPreviousDay(value) {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  return new Date(value) < start;
 }
 
 function useGuardGates() {
@@ -178,6 +241,7 @@ export function GuardDashboard() {
 }
 
 export function GuardVerifyPage() {
+  const { company } = useAuth();
   const { gates, gateId, setGateId } = useGuardGates();
   const [mode, setMode] = useState('otp');
   const [otp, setOtp] = useState('');
@@ -244,8 +308,18 @@ export function GuardVerifyPage() {
     if (!verified) return;
     setCheckingIn(true); setError('');
     try {
+      const verifiedContext = verified;
       const { data } = await client.post('/gate/check-in', { invitationId: verified.invitationId, gateId, via: verified.via });
-      setDone(data.data); setVerified(null); setOtp(''); setQrManual('');
+      setDone({
+        ...data.data,
+        visitor: { ...verifiedContext.visitor, ...data.data.visitor },
+        host: verifiedContext.host,
+        gate: verifiedContext.gate,
+        location: verifiedContext.location,
+        referenceId: verifiedContext.referenceId || data.data.invitation?.referenceId,
+        visitDate: verifiedContext.visitDate,
+      });
+      setVerified(null); setOtp(''); setQrManual('');
       show('Visitor checked in successfully');
     } catch (e) { setError(apiErrorMessage(e, 'Check-in failed — the pass may have already been used')); }
     finally { setCheckingIn(false); }
@@ -265,8 +339,22 @@ export function GuardVerifyPage() {
           <CheckCircle2 className="mx-auto h-16 w-16 text-zinc-900" />
           <h2 className="mt-3 text-2xl font-bold text-zinc-900">Checked in — welcome!</h2>
           <p className="mt-1.5 text-zinc-600">{done.visitor?.fullName} · {done.log?.checkInTime ? fmtDateTime(done.log.checkInTime) : ''}</p>
-          <p className="text-sm text-zinc-500">Reference {done.invitation?.referenceId} · Host has been notified.</p>
-          <Button className="mt-5 w-full sm:w-auto" onClick={reset}><ScanLine className="h-4 w-4" /> Verify next visitor</Button>
+          <p className="text-sm text-zinc-500">Reference {done.invitation?.referenceId || done.referenceId} · Host has been notified.</p>
+          <div className="mt-5">
+            <GuardBadge
+              visitor={done.visitor}
+              hostName={done.host?.fullName || done.invitation?.hostUserId?.fullName}
+              gateName={done.gate?.gateName || done.invitation?.gateId?.gateName || ''}
+              locationName={done.location?.locationName || ''}
+              checkInTime={done.log?.checkInTime}
+              referenceId={done.invitation?.referenceId || done.referenceId}
+              companyName={company?.companyName || ''}
+            />
+          </div>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Button onClick={reset}><ScanLine className="h-4 w-4" /> Verify next visitor</Button>
+            <Button variant="secondary" onClick={printBadgeWindow}><Printer className="h-4 w-4" /> Print Badge</Button>
+          </div>
         </Card>
       ) : verified ? (
         <Card className="overflow-hidden">
@@ -436,10 +524,13 @@ export function GuardExpectedPage() {
 }
 
 export function GuardInsidePage() {
-  const { gates, gateId, setGateId } = useGuardGates();
+  const { company } = useAuth();
+  const { gates, gateId, setGateId, user } = useGuardGates();
   const [items, setItems] = useState(null);
   const [search, setSearch] = useState('');
   const [confirmOut, setConfirmOut] = useState(null);
+  const [badgeTarget, setBadgeTarget] = useState(null);
+  const [clearing, setClearing] = useState(false);
   const [busy, setBusy] = useState(false);
   const { toast, show } = useToast();
   const load = useCallback(async () => {
@@ -457,11 +548,29 @@ export function GuardInsidePage() {
     } catch (e) { show(apiErrorMessage(e, 'Check-out failed'), 'error'); }
     finally { setBusy(false); }
   };
+  const clearStale = async () => {
+    setClearing(true);
+    try {
+      const { data } = await client.post('/gate/clear-stale', {});
+      show(data.message || `Cleared ${data.data?.cleared ?? 0} previous-day visit(s)`);
+      load();
+    } catch (e) { show(apiErrorMessage(e, 'Could not clear previous-day visits'), 'error'); }
+    finally { setClearing(false); }
+  };
+  const canClearStale = ['company_admin', 'super_admin', 'security_supervisor'].includes(user?.role);
+  const previousDayCount = (items || []).filter((l) => isPreviousDay(l.checkInTime)).length;
   const visible = (items || []).filter((l) => !search || `${l.visitorId?.fullName} ${l.invitation?.referenceId || ''}`.toLowerCase().includes(search.toLowerCase()));
 
   return (
     <div className="space-y-4 max-w-3xl mx-auto">
-      <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Currently Inside</h1><p className="text-sm text-zinc-500">{items?.length ?? 0} visitor(s) on premises at your gate.</p></div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Currently Inside</h1><p className="text-sm text-zinc-500">{items?.length ?? 0} visitor(s) on premises at your gate.</p></div>
+        {canClearStale && previousDayCount > 0 && (
+          <Button variant="secondary" loading={clearing} onClick={clearStale}>
+            <RefreshCw className="h-4 w-4" /> Clear previous-day visits ({previousDayCount})
+          </Button>
+        )}
+      </div>
       <GateSelector gates={gates} gateId={gateId} onChange={setGateId} compact />
       <div className="relative"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" /><Input placeholder="Search inside visitors…" value={search} onChange={(e) => setSearch(e.target.value)} className="!pl-10 !py-3" /></div>
       <Card>
@@ -469,21 +578,56 @@ export function GuardInsidePage() {
           <EmptyState icon={Users} title="Nobody is inside" message="Checked-in visitors will appear here until they’re checked out." />
         ) : (
           <div className="divide-y divide-zinc-200">
-            {visible.map((log) => (
-              <div key={log._id} className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] font-medium text-[12px]">{(log.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>
-                <div className="flex-1 min-w-0">
-                  <p className="font-semibold text-zinc-900">{log.visitorId?.fullName} <span className="font-normal text-zinc-500 text-sm">· meets {log.invitation?.hostUserId?.fullName}</span></p>
-                  <p className="text-xs text-zinc-500 flex flex-wrap gap-x-3"><span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{durationMins(log.checkInTime)} · in {fmtDateTime(log.checkInTime)}</span>{log.visitorId?.phone && <span className="font-mono">{log.visitorId.phone}</span>}{log.invitation?.referenceId && <span className="font-mono">{log.invitation.referenceId}</span>}</p>
+            {visible.map((log) => {
+              const previousDay = isPreviousDay(log.checkInTime);
+              return (
+                <div key={log._id} className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] font-medium text-[12px]">{(log.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-zinc-900 flex flex-wrap items-center gap-1.5">
+                      {log.visitorId?.fullName}
+                      <span className="font-normal text-zinc-500 text-sm">· meets {log.invitation?.hostUserId?.fullName}</span>
+                      {log.isOverstay && (
+                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${previousDay ? 'border border-red-200 bg-red-50 text-red-700' : 'border border-amber-200 bg-amber-50 text-amber-800'}`}>
+                          {previousDay ? 'Previous day' : 'Overdue'}
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-xs text-zinc-500 flex flex-wrap gap-x-3"><span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{durationMins(log.checkInTime)} · in {fmtDateTime(log.checkInTime)}</span>{log.visitorId?.phone && <span className="font-mono">{log.visitorId.phone}</span>}{log.invitation?.referenceId && <span className="font-mono">{log.invitation.referenceId}</span>}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <Button variant="secondary" onClick={() => setBadgeTarget(log)}>
+                      <Printer className="h-4 w-4" /> Print Badge
+                    </Button>
+                    <Button variant={confirmOut?._id === log._id ? 'danger' : 'dark'} loading={busy && confirmOut?._id === log._id} onClick={() => (confirmOut?._id === log._id ? checkout(log) : setConfirmOut(log))}>
+                      <LogOutIcon className="h-4 w-4" /> {confirmOut?._id === log._id ? 'Tap again to confirm OUT' : 'Check OUT'}
+                    </Button>
+                  </div>
                 </div>
-                <Button variant={confirmOut?._id === log._id ? 'danger' : 'dark'} loading={busy && confirmOut?._id === log._id} onClick={() => (confirmOut?._id === log._id ? checkout(log) : setConfirmOut(log))} className="shrink-0">
-                  <LogOutIcon className="h-4 w-4" /> {confirmOut?._id === log._id ? 'Tap again to confirm OUT' : 'Check OUT'}
-                </Button>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Card>
+      <Modal open={!!badgeTarget} onClose={() => setBadgeTarget(null)} title="Visitor Badge">
+        {badgeTarget && (
+          <div className="space-y-4">
+            <GuardBadge
+              visitor={badgeTarget.visitorId}
+              hostName={badgeTarget.invitation?.hostUserId?.fullName}
+              gateName={badgeTarget.entryGateId?.gateName || badgeTarget.invitation?.gateId?.gateName || ''}
+              locationName={badgeTarget.locationId?.locationName || ''}
+              checkInTime={badgeTarget.checkInTime}
+              referenceId={badgeTarget.invitation?.referenceId}
+              companyName={company?.companyName || ''}
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setBadgeTarget(null)}>Close</Button>
+              <Button onClick={printBadgeWindow}><Printer className="h-4 w-4" /> Print Badge</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
       <Toast toast={toast} />
     </div>
   );

@@ -91,7 +91,6 @@ async function issueGatePass({ companyId, invitation, visitor, company, location
     `Visit date: ${new Date(invitation.visitDate).toDateString()} (${invitation.expectedArrival || ''})`,
     ``,
     `Your one-time OTP: ${otp}  (valid ${otpMinutes} minutes — show it to the security guard at the gate)`,
-    pass ? `` : ``,
     `You can also use the QR code on your digital pass sent along with this email / shown by your host.`,
     `Please do not share your OTP or QR code with anyone.`,
     ``,

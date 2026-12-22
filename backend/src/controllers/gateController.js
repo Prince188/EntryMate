@@ -29,8 +29,8 @@ function assertGuardGate(req, gateId) {
   }
 }
 
-const GUARD_VISITOR_SELECT = '_id fullName photograph vehicleNumber phone email';
-const GUARD_VISITOR_FIELDS = '_id fullName photograph vehicleNumber';
+const GUARD_VISITOR_SELECT = '_id fullName photograph vehicleNumber phone email organization';
+const GUARD_VISITOR_FIELDS = '_id fullName photograph vehicleNumber organization';
 const GUARD_HOST_FIELDS = '_id fullName';
 const GUARD_INVITATION_FIELDS = '_id referenceId hostUserId locationId gateId visitDate expectedArrival expectedDeparture approvalStatus invitationSource rejectionReason accompanyingCount accompanyingNames idProofType idProofLast4 assetsCarried';
 
@@ -489,7 +489,7 @@ const currentVisitors = asyncHandler(async (req, res) => {
       .lean();
     return {
       ...log,
-      visitorId: sanitizeGuardVisitor(log.visitorId),
+      visitorId: { ...sanitizeGuardVisitor(log.visitorId), organization: log.visitorId?.organization || '' },
       invitation: inv,
       isOverstay: isOverstayLog(log, inv, now),
     };

@@ -20,6 +20,26 @@ async function fetchAll(url, params = {}) {
   return data.data || [];
 }
 
+function toDateInputValue(value) {
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function toTimeInputValue(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (/^\d{2}:\d{2}$/.test(raw)) return raw;
+  const match = raw.match(/^(\d{1,2}):(\d{2})\s*([AaPp][Mm])$/);
+  if (!match) return '';
+  let hours = Number(match[1]);
+  const minutes = match[2];
+  const meridiem = match[3].toLowerCase();
+  if (meridiem === 'pm' && hours !== 12) hours += 12;
+  if (meridiem === 'am' && hours === 12) hours = 0;
+  return `${String(hours).padStart(2, '0')}:${minutes}`;
+}
+
 // ---------- Shared selects ----------
 function useLocationsGates() {
   const [locations, setLocations] = useState([]);
@@ -591,6 +611,8 @@ export function VisitorsPage() {
   const [passToShow, setPassToShow] = useState(null);
   const { toast, show } = useToast();
   const [cancelTarget, setCancelTarget] = useState(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState(null);
+  const [rescheduleForm, setRescheduleForm] = useState({ visitDate: '', expectedArrival: '', expectedDeparture: '', gateId: '' });
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async (page = 1) => {
@@ -619,6 +641,52 @@ export function VisitorsPage() {
       setPassToShow({ ...data.data, invitation: inv });
     } catch (e) { show(apiErrorMessage(e, 'Could not generate pass'), 'error'); }
   };
+
+  const openReschedule = (inv) => {
+    setSelected(null);
+    setRescheduleTarget(inv);
+    setRescheduleForm({
+      visitDate: toDateInputValue(inv.visitDate),
+      expectedArrival: toTimeInputValue(inv.expectedArrival),
+      expectedDeparture: toTimeInputValue(inv.expectedDeparture),
+      gateId: inv.gateId?._id || inv.gateId || '',
+    });
+  };
+
+  const submitReschedule = async (e) => {
+    e.preventDefault();
+    if (!rescheduleTarget) return;
+    setBusy(true);
+    try {
+      const { data } = await client.patch(`/visitors/${rescheduleTarget._id}/reschedule`, rescheduleForm);
+      const updatedInv = data.data.invitation;
+      show(data.data.gatePass ? 'Visit rescheduled. New gate pass issued and emailed.' : 'Visit rescheduled.');
+      if (data.data.gatePass && (data.data.gatePass.otp || data.data.gatePass.qrToken)) {
+        const newGate = gates.find((g) => String(g._id) === String(rescheduleForm.gateId)) || rescheduleTarget.gateId;
+        setPassToShow({
+          ...data.data.gatePass,
+          referenceId: rescheduleTarget.referenceId,
+          invitation: {
+            ...rescheduleTarget,
+            ...updatedInv,
+            gateId: newGate,
+            locationId: rescheduleTarget.locationId,
+            visitorId: rescheduleTarget.visitorId,
+            hostUserId: rescheduleTarget.hostUserId,
+          },
+        });
+      }
+      setRescheduleTarget(null);
+      load(meta?.page || 1);
+    } catch (e) { show(apiErrorMessage(e, 'Could not reschedule visit'), 'error'); }
+    finally { setBusy(false); }
+  };
+
+  const rescheduleGates = gates.filter((g) => g.status === 'active' && (
+    !rescheduleTarget?.locationId?._id && !rescheduleTarget?.locationId
+      ? true
+      : String(g.locationId?._id || g.locationId) === String(rescheduleTarget?.locationId?._id || rescheduleTarget?.locationId)
+  ));
 
   return (
     <div className="visitors-page">
@@ -719,7 +787,14 @@ export function VisitorsPage() {
                 <p className="text-zinc-600">Check-in: {fmtDateTime(selected.log.checkInTime)} · Check-out: {selected.log.checkOutTime ? fmtDateTime(selected.log.checkOutTime) : 'Still inside'}</p>
               </div>
             )}
-            {selected.approvalStatus === 'approved' && selected.invitationSource !== 'walk_in' && <div className="sm:col-span-2"><Button onClick={() => { setSelected(null); viewPass(selected); }}><RefreshCw className="h-4 w-4" /> View / reissue OTP & QR pass</Button></div>}
+            <div className="sm:col-span-2 flex flex-wrap gap-2">
+              {selected.approvalStatus === 'approved' && selected.invitationSource !== 'walk_in' && <Button onClick={() => { setSelected(null); viewPass(selected); }}><RefreshCw className="h-4 w-4" /> View / reissue OTP & QR pass</Button>}
+              {['pending_approval', 'approved'].includes(selected.approvalStatus) && (
+                <Button variant="secondary" onClick={() => openReschedule(selected)}>
+                  <CalendarDays className="h-4 w-4" /> Reschedule / change gate
+                </Button>
+              )}
+            </div>
             {selected.approvalStatus === 'checked_in' && (isCompanyAdmin || String(selected.hostUserId?._id || selected.hostUserId) === String(user?._id)) && (
               <div className="sm:col-span-2">
                 <Button
@@ -747,6 +822,39 @@ export function VisitorsPage() {
         )}
       </Modal>
 
+      <Modal open={!!rescheduleTarget} onClose={() => { if (!busy) setRescheduleTarget(null); }} title={rescheduleTarget ? `Reschedule — ${rescheduleTarget.referenceId}` : ''}>
+        {rescheduleTarget && (
+          <form onSubmit={submitReschedule} className="space-y-4">
+            <p className="text-sm text-zinc-600">
+              Update the visit date, time or entry gate.{' '}
+              {rescheduleTarget.approvalStatus === 'approved' && rescheduleTarget.invitationSource !== 'walk_in'
+                ? 'The existing OTP and QR pass will be invalidated and a new pass will be emailed to the visitor.'
+                : ''}
+            </p>
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Field label="Visit date">
+                <Input type="date" required value={rescheduleForm.visitDate} onChange={(e) => setRescheduleForm((f) => ({ ...f, visitDate: e.target.value }))} />
+              </Field>
+              <Field label="Entry gate">
+                <Select required value={rescheduleForm.gateId} onChange={(e) => setRescheduleForm((f) => ({ ...f, gateId: e.target.value }))}>
+                  <option value="">Select gate</option>
+                  {rescheduleGates.map((g) => <option key={g._id} value={g._id}>{g.gateName}</option>)}
+                </Select>
+              </Field>
+              <Field label="Expected arrival">
+                <Input type="time" value={rescheduleForm.expectedArrival} onChange={(e) => setRescheduleForm((f) => ({ ...f, expectedArrival: e.target.value }))} />
+              </Field>
+              <Field label="Expected departure">
+                <Input type="time" value={rescheduleForm.expectedDeparture} onChange={(e) => setRescheduleForm((f) => ({ ...f, expectedDeparture: e.target.value }))} />
+              </Field>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button type="button" variant="secondary" onClick={() => setRescheduleTarget(null)} disabled={busy}>Cancel</Button>
+              <Button type="submit" loading={busy}>Save reschedule</Button>
+            </div>
+          </form>
+        )}
+      </Modal>
       <GatePassModal pass={passToShow} onClose={() => setPassToShow(null)} />
       <ConfirmModal open={!!cancelTarget} onClose={() => setCancelTarget(null)} onConfirm={cancel} loading={busy} danger title="Cancel this invitation?" message="The visitor’s OTP and QR pass (if issued) will be immediately invalidated. This cannot be undone." confirmLabel="Cancel invitation" />
       <Toast toast={toast} />
@@ -1304,7 +1412,7 @@ export function ApprovalsPage() {
                       aria-label="Entry gate"
                       value={gateChoices[inv._id] || inv.gateId?._id || inv.gateId || ''}
                       onChange={(e) => setGateChoices((g) => ({ ...g, [inv._id]: e.target.value }))}
-                      className="!py-1.5 text-xs"
+                      className="!py-1.5 !text-xs"
                     >
                       {gates.map((g) => <option key={g._id} value={g._id}>{g.gateName}</option>)}
                     </Select>
