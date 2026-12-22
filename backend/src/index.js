@@ -1,7 +1,9 @@
 require('dotenv').config();
+const http = require('http');
 const connectDB = require('./config/db');
 const app = require('./app');
 const { seedIfEmpty } = require('./seed/seed');
+const { initRealtime } = require('./services/realtimeService');
 
 async function start() {
   if (!process.env.JWT_ACCESS_SECRET || !process.env.JWT_REFRESH_SECRET) {
@@ -11,6 +13,8 @@ async function start() {
   await connectDB();
   await seedIfEmpty();
   const port = process.env.PORT || 5000;
-  app.listen(port, () => console.log(`EntryMate API listening on http://localhost:${port}/api/v1`));
+  const server = http.createServer(app);
+  initRealtime(server);
+  server.listen(port, () => console.log(`EntryMate API + Socket.IO listening on http://localhost:${port}/api/v1`));
 }
 start().catch((e) => { console.error(e); process.exit(1); });

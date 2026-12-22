@@ -27,8 +27,11 @@ async function main() {
   const { seedIfEmpty } = require('../src/seed/seed');
   await seedIfEmpty();
   const app = require('../src/app');
+  const { initRealtime, closeRealtime } = require('../src/services/realtimeService');
   const server = app.listen(0);
-  const base = `http://127.0.0.1:${server.address().port}/api/v1`;
+  initRealtime(server);
+  const socketOrigin = `http://127.0.0.1:${server.address().port}`;
+  const base = `${socketOrigin}/api/v1`;
   console.log(`\nAPI under test: ${base}\n`);
 
   async function call(method, path, { token, body, cookie } = {}) {
@@ -339,6 +342,69 @@ async function main() {
     lockRes = await call('POST', '/gate/verify-otp', { token: GT, body: { otp: '000000', gateId: visitorGate._id } });
   }
   check('5 wrong OTP attempts trigger guard lockout (429)', lockRes.status === 429 && lockRes.json.code === 'OTP_LOCKED', JSON.stringify(lockRes.json).slice(0, 180));
+
+  // 18. Socket.IO real-time updates + auth + tenant isolation
+  const { io: ioClient } = require('socket.io-client');
+  const connectSock = (token) => new Promise((resolve, reject) => {
+    const s = ioClient(socketOrigin, {
+      ...(token ? { auth: { token } } : {}),
+      transports: ['websocket'],
+      reconnection: false,
+      timeout: 3000,
+    });
+    s.once('connect', () => resolve(s));
+    s.once('connect_error', (err) => { s.close(); reject(err); });
+  });
+  const waitEvent = (sock, event, timeoutMs = 3000) => new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`Timeout waiting for ${event}`)), timeoutMs);
+    sock.once(event, (payload) => { clearTimeout(t); resolve(payload); });
+  });
+
+  let unauthRejected = false;
+  try { await connectSock(null); } catch { unauthRejected = true; }
+  check('Socket.IO rejects unauthenticated connection', unauthRejected);
+
+  const [sockHost, sockGuard, sockTenantA] = await Promise.all([
+    connectSock(ET),
+    connectSock(GT),
+    connectSock(OAT),
+  ]);
+  check('Socket.IO authenticated connections succeed (host, guard, tenantA)', sockHost.connected && sockGuard.connected && sockTenantA.connected);
+
+  let tenantALeaked = false;
+  ['approval:new', 'approval:decided', 'visitor:updated', 'gate:checked_in', 'gate:expected_updated'].forEach((ev) => {
+    sockTenantA.on(ev, () => { tenantALeaked = true; });
+  });
+
+  const walkInWait = waitEvent(sockHost, 'approval:new');
+  const rtWalkIn = await call('POST', '/gate/walk-in', {
+    token: GT,
+    body: { visitorName: 'Realtime Guest', visitorPhone: '+91 90000 55555', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, purpose: 'Socket test' },
+  });
+  const walkInEvent = await walkInWait;
+  check('Socket.IO host receives real-time approval:new on walk-in', rtWalkIn.status === 201 && walkInEvent?.action === 'walk_in_requested', JSON.stringify(walkInEvent));
+
+  const approveWait = waitEvent(sockGuard, 'gate:expected_updated');
+  const rtApprove = await call('POST', `/approvals/${rtWalkIn.json.data.invitation._id}/approve`, { token: ET, body: {} });
+  const approveEvent = await approveWait;
+  check('Socket.IO guard receives real-time gate:expected_updated on approval', rtApprove.status === 200 && approveEvent?.action === 'approved', JSON.stringify(approveEvent));
+
+  const checkInHostWait = waitEvent(sockHost, 'gate:checked_in');
+  const checkInGuardWait = waitEvent(sockGuard, 'gate:checked_in');
+  const rtCheckIn = await call('POST', '/gate/check-in', {
+    token: GT,
+    body: { invitationId: rtWalkIn.json.data.invitation._id, gateId: visitorGate._id, via: 'otp' },
+  });
+  const [hostInEv, guardInEv] = await Promise.all([checkInHostWait, checkInGuardWait]);
+  check('Socket.IO host & guard receive gate:checked_in', rtCheckIn.status === 200 && hostInEv?.status === 'checked_in' && guardInEv?.status === 'checked_in');
+
+  await new Promise((r) => setTimeout(r, 150));
+  check('Socket.IO tenant isolation: Company A received zero ABC events', !tenantALeaked);
+
+  sockHost.disconnect();
+  sockGuard.disconnect();
+  sockTenantA.disconnect();
+  closeRealtime();
 
   console.log(`\n==== ${passed} passed, ${failed} failed ====`);
   server.close();

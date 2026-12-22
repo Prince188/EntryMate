@@ -4,20 +4,14 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const cookieParser = require('cookie-parser');
 const routes = require('./routes');
+const { corsOriginCheck } = require('./config/cors');
 const { notFound, errorHandler } = require('./middleware/error');
 
 const app = express();
 app.set('trust proxy', 1);
 app.use(helmet({ crossOriginResourcePolicy: false }));
-const allowedOrigins = (process.env.FRONTEND_URL || 'http://localhost:5173')
-  .split(',')
-  .map((s) => s.trim().replace(/\/+$/, ''))
-  .filter(Boolean);
 app.use(cors({
-  origin: (origin, cb) => {
-    if (!origin || allowedOrigins.includes(origin) || process.env.NODE_ENV !== 'production') return cb(null, true);
-    return cb(new Error('Not allowed by CORS'));
-  },
+  origin: corsOriginCheck,
   credentials: true,
 }));
 app.use(express.json({ limit: '2mb' }));

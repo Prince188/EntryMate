@@ -11,6 +11,7 @@ const { platformOverview } = require('../services/platformOverviewService');
 const RenewalRequest = require('../models/RenewalRequest');
 const { ensureCurrentPeriod, recordPeriod, syncCurrentPeriod } = require('../services/subscriptionHistoryService');
 const { sendEmail } = require('../services/notificationService');
+const { emitCompanyAdmins, emitSuperAdmin } = require('../services/realtimeService');
 const { publicUser } = require('./authController');
 
 const dashboard = asyncHandler(async (req, res) => {
@@ -405,6 +406,8 @@ const assignSubscription = asyncHandler(async (req, res) => {
   const sub = await applyPlan(companyId, plan, { billingCycle, months, paymentStatus, subscriptionStatus, amount, carryForward: true });
   await Invoice.create({ companyId, subscriptionId: sub._id, amount, status: paymentStatus === 'paid' ? 'paid' : 'pending', paidAt: paymentStatus === 'paid' ? new Date() : null });
   await audit(req, 'admin.subscription_assigned', 'Subscription', sub._id, { planId, billingCycle, months });
+  emitCompanyAdmins(companyId, 'company:subscription_updated', { title: 'Subscription updated', message: `${plan.planName} plan assigned`, subscriptionId: sub._id });
+  emitSuperAdmin('admin:subscription_updated', { companyId, subscriptionId: sub._id });
   res.json({ success: true, data: await sub.populate('planId') });
 });
 
@@ -433,6 +436,8 @@ const extendSubscription = asyncHandler(async (req, res) => {
   if (sub.subscriptionStatus === 'expired') sub.subscriptionStatus = 'active';
   await recordPeriod(sub, 'renewal', null, { startDate: periodStart });
   await audit(req, 'admin.subscription_extended', 'Subscription', sub._id, { months, billingCycle: sub.billingCycle });
+  emitCompanyAdmins(sub.companyId, 'company:subscription_updated', { title: 'Subscription extended', message: `Extended by ${months} month(s)`, subscriptionId: sub._id });
+  emitSuperAdmin('admin:subscription_updated', { companyId: sub.companyId, subscriptionId: sub._id });
   res.json({ success: true, data: sub });
 });
 

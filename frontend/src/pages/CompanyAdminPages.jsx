@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useSocketEvent } from '../context/SocketContext';
 import { CompanyRenewalRequests } from '../components/RenewalRequests';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Textarea, Toast, tdCls, thCls, useToast } from '../components/ui';
 import { IN_RUPEE, fmtDate, fmtDateTime, statusLabel, COMPANY_STAFF_ROLES } from '../utils/format';
@@ -37,6 +38,7 @@ export function GatesPage() {
     } catch (e) { show(apiErrorMessage(e), 'error'); setItems([]); }
   }, [show]);
   useEffect(() => { load(); }, [load]);
+  useSocketEvent(['gate:updated', 'company:subscription_updated'], load);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   const submit = async (e) => {
@@ -438,6 +440,7 @@ export function SubscriptionPage() {
     catch (e) { show(apiErrorMessage(e), 'error'); }
   }, [show]);
   useEffect(() => { load(); }, [load]);
+  useSocketEvent('company:subscription_updated', load);
 
   const change = async (plan, cycle) => {
     setBusy(true);

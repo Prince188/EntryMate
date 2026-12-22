@@ -5,6 +5,7 @@ const { Location, Gate } = require('../models/LocationGate');
 const { Visitor, VisitorInvitation, GatePass, VisitorLog, ID_PROOF_TYPES } = require('../models/Visitor');
 const { ApiError, asyncHandler, audit, hashWithPepper, startOfDay, endOfDay } = require('../utils/helpers');
 const { sendEmail } = require('../services/notificationService');
+const { emitScopedVisitorEvents } = require('../services/realtimeService');
 
 /**
  * Gate verification rules (PRD §11/§14/§26):
@@ -282,6 +283,26 @@ const checkIn = asyncHandler(async (req, res) => {
       body: `Hello ${host.fullName},\n\n${visitor?.fullName || 'Your visitor'} (${inv.referenceId}) checked in at ${gate.gateName}, ${location.locationName} at ${now.toLocaleString()}.\n\n— EntryMate`, referenceId: inv.referenceId,
     });
   }
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: inv.hostUserId,
+    createdBy: inv.createdBy,
+    gateIds: [gate._id, inv.gateId],
+    includeGates: true,
+    staffEvents: ['visitor:updated', 'gate:checked_in'],
+    gateEvents: ['gate:checked_in', 'gate:expected_updated'],
+    payload: {
+      action: 'checked_in',
+      title: 'Visitor arrived',
+      message: `${visitor?.fullName || 'Visitor'} checked in at ${gate.gateName}`,
+      referenceId: inv.referenceId,
+      invitationId: inv._id,
+      visitorName: visitor?.fullName || '',
+      gateId: gate._id,
+      gateName: gate.gateName,
+      status: 'checked_in',
+    },
+  });
   res.json({ success: true, message: 'Visitor checked in', data: { invitation: updated, log, visitor } });
 });
 
@@ -315,6 +336,25 @@ const checkOut = asyncHandler(async (req, res) => {
       body: `Hello ${host.fullName},\n\n${visitor?.fullName || 'Your visitor'} (${inv.referenceId}) checked out at ${now.toLocaleString()}.\n\n— EntryMate`, referenceId: inv.referenceId,
     });
   }
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: inv.hostUserId,
+    createdBy: inv.createdBy,
+    gateIds: [gateId, inv.gateId, log?.entryGateId],
+    includeGates: true,
+    staffEvents: ['visitor:updated', 'gate:checked_out'],
+    gateEvents: ['gate:checked_out', 'gate:expected_updated'],
+    payload: {
+      action: 'checked_out',
+      title: 'Visitor checked out',
+      message: `${visitor?.fullName || 'Visitor'} checked out`,
+      referenceId: inv.referenceId,
+      invitationId: inv._id,
+      visitorName: visitor?.fullName || '',
+      gateId: gateId || inv.gateId,
+      status: 'checked_out',
+    },
+  });
   res.json({ success: true, message: 'Visitor checked out', data: { invitation: updated, log } });
 });
 
@@ -332,6 +372,24 @@ const manualCheckOut = asyncHandler(async (req, res) => {
     { new: true }
   );
   await audit(req, 'gate.manual_checkout', 'VisitorLog', log?._id, { referenceId: inv.referenceId, note });
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: inv.hostUserId,
+    createdBy: inv.createdBy,
+    gateIds: [inv.gateId, log?.entryGateId],
+    includeGates: true,
+    staffEvents: ['visitor:updated', 'gate:checked_out'],
+    gateEvents: ['gate:checked_out', 'gate:expected_updated'],
+    payload: {
+      action: 'manual_checkout',
+      title: 'Manual check-out',
+      message: `${inv.referenceId} marked checked out`,
+      referenceId: inv.referenceId,
+      invitationId: inv._id,
+      gateId: inv.gateId,
+      status: 'checked_out',
+    },
+  });
   res.json({ success: true, data: { invitation: inv, log } });
 });
 
@@ -474,6 +532,26 @@ const createWalkIn = asyncHandler(async (req, res) => {
       companyId: req.companyId, visitorInvitationId: inv._id, visitorId: visitor._id,
       locationId: loc._id, branchId: loc._id, entryGateId: gate._id, checkedInBy: req.user._id, checkInTime: now, status: 'inside',
     });
+    emitScopedVisitorEvents({
+      companyId: req.companyId,
+      hostUserId: host._id,
+      createdBy: inv.createdBy,
+      gateIds: [gate._id],
+      includeGates: true,
+      staffEvents: ['visitor:updated', 'gate:checked_in'],
+      gateEvents: ['gate:checked_in', 'gate:expected_updated'],
+      payload: {
+        action: 'walk_in_checked_in',
+        title: 'Walk-in checked in',
+        message: `${visitor.fullName} checked in at ${gate.gateName}`,
+        referenceId: inv.referenceId,
+        invitationId: inv._id,
+        visitorName: visitor.fullName,
+        gateId: gate._id,
+        gateName: gate.gateName,
+        status: 'checked_in',
+      },
+    });
     return res.status(201).json({
       success: true,
       message: 'Walk-in auto-approved and checked in',
@@ -488,6 +566,26 @@ const createWalkIn = asyncHandler(async (req, res) => {
     companyId: req.companyId, recipient: host.email, type: 'walk_in_approval_request',
     subject: `Walk-in visitor approval — ${visitor.fullName} at ${gate.gateName}`,
     body: `Hello ${host.fullName},\n\n${visitor.fullName} has arrived at ${gate.gateName} (${loc.locationName}) without a prior invitation and is waiting for your approval.\n\nReference: ${inv.referenceId}\nPurpose: ${data.purpose || '-'}\n\nOpen EntryMate → Approvals to approve (the guard can then check them in) or reject.\n\n— EntryMate`, referenceId: inv.referenceId,
+  });
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: host._id,
+    createdBy: inv.createdBy,
+    gateIds: [gate._id],
+    includeGates: true,
+    staffEvents: ['visitor:updated', 'approval:new'],
+    gateEvents: ['gate:expected_updated'],
+    payload: {
+      action: 'walk_in_requested',
+      title: 'Walk-in waiting at gate',
+      message: `${visitor.fullName} arrived at ${gate.gateName} for ${host.fullName}`,
+      referenceId: inv.referenceId,
+      invitationId: inv._id,
+      visitorName: visitor.fullName,
+      gateId: gate._id,
+      gateName: gate.gateName,
+      status: 'pending_approval',
+    },
   });
   res.status(201).json({
     success: true,

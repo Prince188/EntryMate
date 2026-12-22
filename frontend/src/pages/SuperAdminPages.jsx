@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Building2, Users, MapPin, DoorOpen, CreditCard, IndianRupee, Search, Plus, Pencil, Power, Eye, RefreshCw, Wallet, ClipboardList, Settings as SettingsIcon, Mail, ShieldCheck } from 'lucide-react';
 import client, { apiErrorMessage } from '../api/client';
+import { useSocketEvent } from '../context/SocketContext';
 import { PlatformRenewalRequests } from '../components/RenewalRequests';
 import PlatformDashboard from '../components/PlatformDashboard';
 import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, TableWrap, Textarea, Toast, tdCls, thCls, useToast } from '../components/ui';
@@ -17,6 +18,7 @@ export function SuperDashboard() {
     finally { setLoading(false); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  useSocketEvent(['admin:renewal_requested', 'admin:renewal_reviewed', 'admin:subscription_updated'], load);
   return <PlatformDashboard data={data} error={error} loading={loading} onRefresh={load} />;
 }
 
@@ -321,6 +323,7 @@ export function SuperSubscriptionsPage() {
     } catch (e) { show(apiErrorMessage(e), 'error'); setSubs([]); }
   }, [show, periodPage, includeVoided]); // eslint-disable-line
   useEffect(() => { load(); }, [load]);
+  useSocketEvent(['admin:renewal_requested', 'admin:renewal_reviewed', 'admin:subscription_updated'], load);
   const set = (k) => (e) => setForm({ ...form, [k]: k === 'months' ? Number(e.target.value) : e.target.value });
 
   const assign = async (e) => {

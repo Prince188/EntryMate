@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { SocketProvider } from './context/SocketContext';
 import { COMPANY_STAFF_ROLES } from './utils/format';
 import { AppLayout, ProtectedRoute } from './components/Layout';
 import { LoginPage, RegisterCompanyPage, ForgotPasswordPage, ResetPasswordPage, VisitorRegistrationPage } from './pages/PublicPages';
@@ -43,7 +44,8 @@ function ScrollToTop() {
 export default function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
+      <SocketProvider>
+        <BrowserRouter>
         <ScrollToTop />
         <Routes>
           <Route path="/" element={<HomeRedirect />} />
@@ -102,7 +104,8 @@ export default function App() {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </BrowserRouter>
+        </BrowserRouter>
+      </SocketProvider>
     </AuthProvider>
   );
 }

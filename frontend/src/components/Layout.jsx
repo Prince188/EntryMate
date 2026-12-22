@@ -3,9 +3,10 @@ import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router-do
 import {
   LayoutDashboard, Users, MapPin, DoorOpen, ShieldCheck, ClipboardList, Link2, CheckCircle2,
   FileText, CreditCard, Settings, Menu, X, LogOut, Building2, UserRound, History,
-  ScanLine, UserPlus, Eye, ScrollText, Wallet, ChevronDown,
+  ScanLine, UserPlus, Eye, ScrollText, Wallet, ChevronDown, Bell,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useSocket } from '../context/SocketContext';
 import BrandLogo from './BrandLogo';
 import './workspace-theme.css';
 
@@ -40,6 +41,124 @@ function NavItem({ to, icon: Icon, label, end }) {
       <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
       <span className="truncate">{label}</span>
     </NavLink>
+  );
+}
+
+function LiveActivityControl() {
+  const { connected, notifications, unreadCount, markAllRead, clearNotifications } = useSocket();
+  const [open, setOpen] = useState(false);
+  const navigate = useNavigate();
+
+  const toggle = () => {
+    setOpen((v) => {
+      const next = !v;
+      if (next) markAllRead();
+      return next;
+    });
+  };
+
+  return (
+    <div className="relative flex items-center gap-2.5">
+      <span
+        className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE5EE] bg-[#F3F6F9] px-2.5 py-1 text-[11px] font-medium text-[#243B5A]"
+        title={connected ? 'Real-time updates connected' : 'Reconnecting real-time updates…'}
+      >
+        <span className={`h-2 w-2 rounded-full ${connected ? 'bg-emerald-500' : 'bg-zinc-400'}`} />
+        <span className="hidden sm:inline">{connected ? 'Live' : 'Syncing'}</span>
+      </span>
+
+      <button
+        type="button"
+        onClick={toggle}
+        aria-label="Live activity notifications"
+        className="relative rounded-md border border-[#DCE5EE] bg-white p-1.5 text-[#243B5A] hover:bg-[#F3F6F9] transition-colors"
+      >
+        <Bell className="h-4 w-4" strokeWidth={1.75} />
+        {unreadCount > 0 && (
+          <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#243B5A] px-1 text-[10px] font-semibold text-white">
+            {unreadCount}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <>
+          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-[#DCE5EE] bg-white shadow-lg">
+            <div className="flex items-center justify-between border-b border-[#DCE5EE] px-3.5 py-2.5">
+              <span className="text-[12px] font-semibold text-[#243B5A]">Live activity</span>
+              {notifications.length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearNotifications}
+                  className="text-[11px] font-medium text-[#416B95] hover:underline"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <div className="max-h-72 overflow-y-auto divide-y divide-[#DCE5EE]">
+              {notifications.length === 0 ? (
+                <p className="px-3.5 py-6 text-center text-[12px] text-[#52647A]">
+                  No live updates yet. Arrivals, approvals and check-outs will appear here automatically.
+                </p>
+              ) : (
+                notifications.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      if (n.to) navigate(n.to);
+                    }}
+                    className="block w-full px-3.5 py-2.5 text-left hover:bg-[#F3F6F9] transition-colors"
+                  >
+                    <p className="text-[12px] font-semibold text-[#243B5A]">{n.title}</p>
+                    {n.message && <p className="mt-0.5 text-[12px] text-[#52647A]">{n.message}</p>}
+                    <p className="mt-1 text-[10px] font-mono text-[#52647A]">
+                      {new Date(n.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                    </p>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function LiveToastBanner() {
+  const { liveBanner, dismissBanner } = useSocket();
+  const navigate = useNavigate();
+  if (!liveBanner) return null;
+  return (
+    <div className="fixed bottom-20 lg:bottom-5 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-[#DCE5EE] bg-white p-3.5 shadow-lg">
+      <div className="flex items-start gap-2.5">
+        <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+        <button
+          type="button"
+          onClick={() => {
+            const dest = liveBanner.to;
+            dismissBanner();
+            if (dest) navigate(dest);
+          }}
+          className="min-w-0 flex-1 text-left"
+        >
+          <p className="text-[12px] font-semibold text-[#243B5A] truncate">{liveBanner.title}</p>
+          {liveBanner.message && <p className="mt-0.5 text-[12px] text-[#52647A] line-clamp-2">{liveBanner.message}</p>}
+        </button>
+        <button
+          type="button"
+          onClick={dismissBanner}
+          aria-label="Dismiss notification"
+          className="rounded p-0.5 text-[#52647A] hover:bg-[#F3F6F9] hover:text-[#243B5A]"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -96,6 +215,7 @@ export function AppLayout({ variant }) {
               <span className="company-hub-company">{company?.companyName || 'Company workspace'}</span>
             </div>
             <div className="company-hub-account">
+              <LiveActivityControl />
               <span className="company-hub-user">{user?.fullName} · {ROLE_LABELS[user?.role] || user?.role}</span>
               <button type="button" onClick={handleLogout} className="company-hub-logout">
                 <LogOut className="h-4 w-4" /> Log out
@@ -111,6 +231,7 @@ export function AppLayout({ variant }) {
           )}
           <Outlet />
         </main>
+        <LiveToastBanner />
       </div>
     );
   }
@@ -120,13 +241,16 @@ export function AppLayout({ variant }) {
       {/* Mobile top bar */}
       <header className="workspace-mobile-bar lg:hidden sticky top-0 z-40 flex h-14 items-center justify-between border-b border-[#DCE5EE] bg-white px-4">
         <Logo />
-        <button
-          onClick={() => setMobileOpen(true)}
-          className="rounded-md p-1.5 text-[#243B5A] hover:bg-[#F3F6F9]"
-          aria-label="Open menu"
-        >
-          <Menu className="h-5 w-5" />
-        </button>
+        <div className="flex items-center gap-2">
+          <LiveActivityControl />
+          <button
+            onClick={() => setMobileOpen(true)}
+            className="rounded-md p-1.5 text-[#243B5A] hover:bg-[#F3F6F9]"
+            aria-label="Open menu"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+        </div>
       </header>
 
       {/* Sidebar */}
@@ -239,6 +363,7 @@ export function AppLayout({ variant }) {
             <span className="font-medium text-[#243B5A]">{activeItem?.label || 'Overview'}</span>
           </div>
           <div className="workspace-topbar-actions flex items-center gap-4 text-[12px] text-[#52647A]">
+            <LiveActivityControl />
             <span className="workspace-role-label">{ROLE_LABELS[user?.role] || user?.role}</span>
             <button
               onClick={handleLogout}
@@ -282,6 +407,7 @@ export function AppLayout({ variant }) {
           ))}
         </nav>
       )}
+      <LiveToastBanner />
     </div>
   );
 }

@@ -23,10 +23,12 @@
     "morgan": "^1.10.0",
     "qrcode": "^1.5.3",
     "resend": "^3.5.0",
+    "socket.io": "^4.8.4",
     "zod": "^3.23.8"
   },
   "devDependencies": {
     "mongodb-memory-server": "^9.4.0",
-    "nodemon": "^3.1.4"
+    "nodemon": "^3.1.4",
+    "socket.io-client": "^4.8.4"
   }
 }

@@ -6,7 +6,11 @@ const client = axios.create({ baseURL: API_BASE, withCredentials: true });
 
 const TOKEN_KEY = 'entrymate_access_token';
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
-export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
+export const setToken = (t) => {
+  if (t) localStorage.setItem(TOKEN_KEY, t);
+  else localStorage.removeItem(TOKEN_KEY);
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('entrymate:token'));
+};
 
 client.interceptors.request.use((config) => {
   const token = getToken();

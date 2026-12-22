@@ -8,6 +8,7 @@ const { Notification } = require('../models/AuditNotification');
 const { ApiError, asyncHandler, audit, paginate, sendList, randomToken, hashWithPepper, sha256, startOfDay, endOfDay } = require('../utils/helpers');
 const { issueGatePass, invalidateGatePass } = require('../services/gatePassService');
 const { sendEmail } = require('../services/notificationService');
+const { emitScopedVisitorEvents, emitToRooms } = require('../services/realtimeService');
 const { getCompanyOffice } = require('./companyController');
 
 async function nextReferenceId(companyCode) {
@@ -151,6 +152,26 @@ const createInvitation = asyncHandler(async (req, res) => {
   let issued = null;
   if (built.invitation.approvalStatus === 'approved') issued = await afterApproval(built.invitation);
   else await notifyNewRequest(built.invitation, built.visitor, built.host);
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: built.invitation.hostUserId,
+    createdBy: built.invitation.createdBy,
+    gateIds: [built.gate._id],
+    includeGates: built.invitation.approvalStatus === 'approved',
+    staffEvents: built.invitation.approvalStatus === 'approved' ? ['visitor:updated'] : ['visitor:updated', 'approval:new'],
+    gateEvents: built.invitation.approvalStatus === 'approved' ? ['gate:expected_updated'] : [],
+    payload: {
+      action: built.invitation.approvalStatus === 'approved' ? 'invitation_approved' : 'approval_requested',
+      title: built.invitation.approvalStatus === 'approved' ? 'Invitation created' : 'Approval requested',
+      message: `${built.visitor.fullName} (${built.invitation.referenceId})`,
+      referenceId: built.invitation.referenceId,
+      invitationId: built.invitation._id,
+      visitorName: built.visitor.fullName,
+      gateId: built.gate._id,
+      gateName: built.gate.gateName,
+      status: built.invitation.approvalStatus,
+    },
+  });
   res.status(201).json({
     success: true,
     data: {
@@ -243,6 +264,13 @@ const regeneratePass = asyncHandler(async (req, res) => {
   if (!canAccessInvitation(req.user, inv)) throw new ApiError(403, 'You can only reissue passes for your own invitations');
   const issued = await afterApproval(inv);
   await audit(req, 'gatepass.regenerated', 'GatePass', issued.pass._id, { referenceId: inv.referenceId });
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: inv.hostUserId,
+    createdBy: inv.createdBy,
+    staffEvents: ['visitor:updated'],
+    payload: { action: 'pass_reissued', referenceId: inv.referenceId, invitationId: inv._id },
+  });
   res.json({ success: true, data: { otp: issued.otp, qrToken: issued.qrToken, validUntil: issued.pass.validUntil, otpExpiresAt: issued.pass.otpExpiresAt, referenceId: inv.referenceId } });
 });
 
@@ -261,6 +289,23 @@ const cancelInvitation = asyncHandler(async (req, res) => {
   if (visitor?.email) {
     await sendEmail({ companyId: req.companyId, recipient: visitor.email, type: 'invitation_cancelled', subject: `Visit cancelled — ${inv.referenceId}`, body: `Hello ${visitor.fullName},\n\nYour visit (${inv.referenceId}) scheduled for ${new Date(inv.visitDate).toDateString()} has been cancelled. Your gate pass is no longer valid.\nPlease contact your host to reschedule.\n\n— EntryMate`, referenceId: inv.referenceId });
   }
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: inv.hostUserId,
+    createdBy: inv.createdBy,
+    gateIds: [inv.gateId],
+    includeGates: true,
+    staffEvents: ['visitor:updated', 'approval:decided'],
+    gateEvents: ['gate:expected_updated'],
+    payload: {
+      action: 'invitation_cancelled',
+      referenceId: inv.referenceId,
+      invitationId: inv._id,
+      visitorName: visitor?.fullName || '',
+      gateId: inv.gateId,
+      status: 'cancelled',
+    },
+  });
   res.json({ success: true, data: inv });
 });
 
@@ -307,6 +352,12 @@ const createLink = asyncHandler(async (req, res) => {
     maxSubmissions: data.maxSubmissions, submissionCount: 0, status: 'active',
   });
   await audit(req, 'registration_link.created', 'RegistrationLink', link._id);
+  emitToRooms([
+    `company:${req.companyId}:admins`,
+    `user:${req.companyId}:${link.createdBy}`,
+    `user:${req.companyId}:${link.assignedApprover}`,
+    `user:${req.companyId}:${link.hostUserId}`,
+  ], 'registration_link:updated', { action: 'created', linkId: link._id });
   res.status(201).json({
     success: true,
     data: {
@@ -382,6 +433,12 @@ const updateLink = asyncHandler(async (req, res) => {
   if (data.expiresAt) link.expiresAt = new Date(data.expiresAt);
   await link.save();
   await audit(req, 'registration_link.updated', 'RegistrationLink', link._id, data);
+  emitToRooms([
+    `company:${req.companyId}:admins`,
+    `user:${req.companyId}:${link.createdBy}`,
+    `user:${req.companyId}:${link.assignedApprover}`,
+    `user:${req.companyId}:${link.hostUserId}`,
+  ], 'registration_link:updated', { action: 'updated', linkId: link._id });
   res.json({ success: true, data: link });
 });
 const deleteLink = asyncHandler(async (req, res) => {
@@ -392,6 +449,12 @@ const deleteLink = asyncHandler(async (req, res) => {
   const existing = await RegistrationLink.findOneAndUpdate(q, { status: 'inactive' }, { new: true });
   if (!existing) throw new ApiError(404, 'Registration link not found');
   await audit(req, 'registration_link.revoked', 'RegistrationLink', existing._id);
+  emitToRooms([
+    `company:${req.companyId}:admins`,
+    `user:${req.companyId}:${existing.createdBy}`,
+    `user:${req.companyId}:${existing.assignedApprover}`,
+    `user:${req.companyId}:${existing.hostUserId}`,
+  ], 'registration_link:updated', { action: 'revoked', linkId: existing._id });
   res.json({ success: true, message: 'Registration link revoked', data: existing });
 });
 
@@ -491,6 +554,23 @@ const submitPublic = asyncHandler(async (req, res) => {
       body: `Hello ${data.visitorName},\n\nYour visitor registration (${built.invitation.referenceId}) for ${new Date(data.visitDate).toDateString()} has been received and is awaiting approval.\nYou will receive your OTP and QR gate pass by email once approved.\n\n— EntryMate`, referenceId: built.invitation.referenceId,
     });
   }
+  emitScopedVisitorEvents({
+    companyId: link.companyId,
+    hostUserId: built.invitation.hostUserId,
+    createdBy: built.invitation.createdBy,
+    approverId: approver._id,
+    staffEvents: ['visitor:updated', 'approval:new', 'registration_link:updated'],
+    payload: {
+      action: 'self_registration',
+      title: 'New self-registration',
+      message: `${built.visitor.fullName} submitted registration (${built.invitation.referenceId})`,
+      referenceId: built.invitation.referenceId,
+      invitationId: built.invitation._id,
+      linkId: link._id,
+      visitorName: built.visitor.fullName,
+      status: 'pending_approval',
+    },
+  });
   res.status(201).json({
     success: true, message: 'Registration submitted. You will receive your gate pass once approved.',
     data: { referenceId: built.invitation.referenceId, status: built.invitation.approvalStatus, visitDate: built.invitation.visitDate },
@@ -533,6 +613,24 @@ const approve = asyncHandler(async (req, res) => {
   await inv.save();
   const issued = await afterApproval(inv);
   await audit(req, 'visitor.approved', 'VisitorInvitation', inv._id, { referenceId: inv.referenceId, gateId: inv.gateId });
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: inv.hostUserId,
+    createdBy: inv.createdBy,
+    gateIds: [inv.gateId],
+    includeGates: true,
+    staffEvents: ['visitor:updated', 'approval:decided'],
+    gateEvents: ['gate:expected_updated'],
+    payload: {
+      action: 'approved',
+      title: 'Visit approved',
+      message: `${inv.referenceId} approved for entry`,
+      referenceId: inv.referenceId,
+      invitationId: inv._id,
+      gateId: inv.gateId,
+      status: 'approved',
+    },
+  });
   res.json({ success: true, data: { invitation: inv, gatePass: { otp: issued.otp, qrToken: issued.qrToken, validUntil: issued.pass.validUntil, otpExpiresAt: issued.pass.otpExpiresAt } } });
 });
 
@@ -555,6 +653,25 @@ const reject = asyncHandler(async (req, res) => {
       body: `Hello ${visitor.fullName},\n\nYour visit request for ${new Date(inv.visitDate).toDateString()} (${inv.referenceId}) was not approved.${reason ? `\nReason: ${reason}\n` : '\n'}Please contact your host to reschedule.\n\n— EntryMate`, referenceId: inv.referenceId,
     });
   }
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: inv.hostUserId,
+    createdBy: inv.createdBy,
+    gateIds: [inv.gateId],
+    includeGates: true,
+    staffEvents: ['visitor:updated', 'approval:decided'],
+    gateEvents: ['gate:expected_updated'],
+    payload: {
+      action: 'rejected',
+      title: 'Visit rejected',
+      message: `${visitor?.fullName || inv.referenceId} was not approved`,
+      referenceId: inv.referenceId,
+      invitationId: inv._id,
+      visitorName: visitor?.fullName || '',
+      gateId: inv.gateId,
+      status: 'rejected',
+    },
+  });
   res.json({ success: true, data: inv });
 });
 

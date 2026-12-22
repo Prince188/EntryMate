@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ScanLine, KeyRound, Search, UserCheck, Users, History, LogOut as LogOutIcon, Eye, UserPlus, Camera, CameraOff, CheckCircle2, XCircle, ShieldAlert, Clock, MapPin, DoorOpen, Phone, Building2 } from 'lucide-react';
 import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useSocketEvent } from '../context/SocketContext';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Spinner, StatCard, Textarea, Toast, useToast } from '../components/ui';
 import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying, ID_PROOF_LABELS, COMPANY_STAFF_ROLES } from '../utils/format';
 
@@ -58,6 +59,7 @@ export function GuardDashboard() {
     catch (e) { show(apiErrorMessage(e, 'Could not load gate dashboard'), 'error'); }
   }, [gateId, show]);
   useEffect(() => { load(); }, [load]);
+  useSocketEvent(['gate:expected_updated', 'gate:checked_in', 'gate:checked_out', 'gate:updated', 'approval:decided', 'visitor:updated'], load);
   return (
     <div className="role-dashboard guard-dashboard space-y-4 max-w-3xl mx-auto">
       <div>
@@ -295,6 +297,7 @@ export function GuardExpectedPage() {
     try { setItems(await fetchAll('/gate/expected', { gateId })); } catch { setItems([]); }
   }, [gateId]);
   useEffect(() => { load(); }, [load]);
+  useSocketEvent(['gate:expected_updated', 'gate:checked_in', 'approval:decided', 'visitor:updated'], load);
   const visible = (items || []).filter((inv) => !search || `${inv.visitorId?.fullName} ${inv.referenceId}`.toLowerCase().includes(search.toLowerCase()));
   return (
     <div className="space-y-4 max-w-3xl mx-auto">
@@ -336,6 +339,7 @@ export function GuardInsidePage() {
     catch (e) { show(apiErrorMessage(e, 'Could not load inside list'), 'error'); setItems([]); }
   }, [gateId, show]);
   useEffect(() => { load(); }, [load]);
+  useSocketEvent(['gate:checked_in', 'gate:checked_out', 'visitor:updated'], load);
 
   const checkout = async (log) => {
     setBusy(true);
@@ -385,6 +389,7 @@ export function GuardHistoryPage() {
     try { setItems(await fetchAll('/gate/history', gateId ? { gateId } : {})); } catch { setItems([]); }
   }, [gateId]);
   useEffect(() => { load(); }, [load]);
+  useSocketEvent(['gate:checked_in', 'gate:checked_out'], load);
   return (
     <div className="space-y-4 max-w-4xl mx-auto">
       <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Visitor History</h1><p className="text-sm text-zinc-500">Every check-in and check-out at your gates.</p></div>

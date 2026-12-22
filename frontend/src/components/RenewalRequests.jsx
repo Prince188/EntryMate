@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import client, { apiErrorMessage } from '../api/client';
+import { useSocketEvent } from '../context/SocketContext';
 import { Button, Card, Field, Modal, Select, Textarea, Toast, useToast } from './ui';
 import { fmtDateTime } from '../utils/format';
 
@@ -15,6 +16,7 @@ export function CompanyRenewalRequests() {
     catch (e) { show(apiErrorMessage(e), 'error'); }
   }, [show]);
   useEffect(() => { load(); }, [load]);
+  useSocketEvent('company:subscription_updated', load);
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
@@ -61,6 +63,7 @@ export function PlatformRenewalRequests({ onExtend }) {
     catch (e) { show(apiErrorMessage(e), 'error'); setRequests([]); }
   }, [show]);
   useEffect(() => { load(); }, [load]);
+  useSocketEvent(['admin:renewal_requested', 'admin:renewal_reviewed'], load);
   const review = async (status) => {
     setBusy(true);
     try {

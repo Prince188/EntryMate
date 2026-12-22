@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useSocketEvent } from '../context/SocketContext';
 import { companyDestinations } from '../components/companyDestinations';
 import AnimatedNumber from '../components/AnimatedNumber';
 import LinkDetailsModal from '../components/LinkDetailsModal';
@@ -53,6 +54,7 @@ export function CompanyDashboard() {
     } catch (e) { setError(apiErrorMessage(e, 'Could not load dashboard')); }
   }, [date]);
   useEffect(() => { load(); }, [load]);
+  useSocketEvent(['visitor:updated', 'approval:new', 'approval:decided', 'gate:checked_in', 'gate:checked_out', 'gate:updated'], load);
   return (
     <div className="company-dashboard role-dashboard">
       <div className="dashboard-heading">
@@ -174,6 +176,9 @@ export function VisitorsPage() {
   }, [filters, show]);
   useEffect(() => { load(1); }, [load]);
   useEffect(() => { fetchAll('/gates').then(setGates).catch(() => {}); }, []);
+  useSocketEvent(['visitor:updated', 'approval:new', 'approval:decided', 'gate:checked_in', 'gate:checked_out'], () => {
+    load(meta?.page || 1);
+  });
 
   const cancel = async () => {
     if (!cancelTarget) return; setBusy(true);
@@ -550,6 +555,7 @@ export function RegistrationLinksPage() {
     } catch (e) { show(apiErrorMessage(e), 'error'); setLinks([]); setMeta(null); }
   }, [show, page, filters]);
   useEffect(() => { load(); }, [load]);
+  useSocketEvent('registration_link:updated', load);
   useEffect(() => {
     fetchAll('/locations').then((locs) => {
       const a = locs.find((l) => l.activationStatus === 'active') || locs[0];
@@ -755,6 +761,7 @@ export function ApprovalsPage() {
     load();
     fetchAll('/gates').then((gts) => setGates(gts.filter((g) => g.status === 'active'))).catch(() => {});
   }, [load]);
+  useSocketEvent(['approval:new', 'approval:decided', 'visitor:updated'], load);
 
   const approve = async (inv) => {
     setBusy(true);

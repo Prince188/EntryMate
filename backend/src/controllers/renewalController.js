@@ -2,6 +2,7 @@ const { z } = require('zod');
 const RenewalRequest = require('../models/RenewalRequest');
 const { getSubscription } = require('../services/subscriptionService');
 const { ApiError, asyncHandler, audit } = require('../utils/helpers');
+const { emitCompanyAdmins, emitSuperAdmin } = require('../services/realtimeService');
 
 const requestRenewal = asyncHandler(async (req, res) => {
   const { billingCycle, message = '' } = z.object({
@@ -19,6 +20,12 @@ const requestRenewal = asyncHandler(async (req, res) => {
       message,
     });
     await audit(req, 'subscription.renewal_requested', 'RenewalRequest', request._id);
+    emitSuperAdmin('admin:renewal_requested', {
+      title: 'Renewal requested',
+      message: `Renewal request for ${request.planName} (${request.billingCycle})`,
+      companyId: req.companyId,
+      requestId: request._id,
+    });
     res.status(201).json({ success: true, data: request });
   } catch (err) {
     if (err.code === 11000) throw new ApiError(409, 'A renewal request is already pending.');
@@ -50,6 +57,13 @@ const reviewRequest = asyncHandler(async (req, res) => {
   );
   if (!request) throw new ApiError(404, 'Pending renewal request not found.');
   await audit(req, 'subscription.renewal_reviewed', 'RenewalRequest', request._id, { status }, { companyId: request.companyId });
+  emitCompanyAdmins(request.companyId, 'company:subscription_updated', {
+    title: 'Renewal request updated',
+    message: `Your renewal request was ${status}`,
+    status,
+    requestId: request._id,
+  });
+  emitSuperAdmin('admin:renewal_reviewed', { requestId: request._id, status });
   res.json({ success: true, data: request });
 });
 

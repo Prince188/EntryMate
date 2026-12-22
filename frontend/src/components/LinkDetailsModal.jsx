@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import client, { apiErrorMessage } from '../api/client';
+import { useSocketEvent } from '../context/SocketContext';
 import { Badge, Button, Modal, Spinner } from './ui';
 import { fmtDate, fmtDateTime, formatIdProof, formatAccompanying } from '../utils/format';
 import { ChevronDown } from 'lucide-react';
@@ -19,6 +20,7 @@ export default function LinkDetailsModal({ id, onClose }) {
       .catch((e) => { if (active) setError(apiErrorMessage(e, 'Could not load link details.')); });
     return () => { active = false; };
   }, [id, page, attempt]);
+  useSocketEvent(['registration_link:updated', 'visitor:updated'], () => setAttempt((n) => n + 1));
   const link = result?.data.link;
   const status = link?.status === 'active' && new Date(link.expiresAt) <= new Date() ? 'expired'
     : link?.status === 'active' && link.submissionCount >= link.maxSubmissions ? 'exhausted' : link?.status;

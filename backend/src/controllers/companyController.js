@@ -9,6 +9,7 @@ const { AuditLog } = require('../models/AuditNotification');
 const { ApiError, asyncHandler, audit, paginate, sendList, startOfDay, endOfDay, randomToken, sha256 } = require('../utils/helpers');
 const { usageSummary, assertCanActivateLocation, assertCanActivateGate, assertCanAddUser, applyPlan } = require('../services/subscriptionService');
 const { sendEmail } = require('../services/notificationService');
+const { emitToRooms, emitCompanyAdmins } = require('../services/realtimeService');
 const { publicUser } = require('./authController');
 
 /**
@@ -275,6 +276,11 @@ const setGateStatus = asyncHandler(async (req, res) => {
   if (assignedSupervisor !== undefined) gate.assignedSupervisor = assignedSupervisor || null;
   await gate.save();
   await audit(req, 'gate.status', 'Gate', gate._id, { status });
+  emitToRooms([
+    `company:${req.companyId}:admins`,
+    `company:${req.companyId}:supervisors`,
+    `gate:${req.companyId}:${gate._id}`,
+  ], 'gate:updated', { gateId: gate._id, status: gate.status });
   res.json({ success: true, data: gate });
 });
 
@@ -424,6 +430,7 @@ const changePlan = asyncHandler(async (req, res) => {
   const sub = await applyPlan(req.companyId, plan, { billingCycle, months, paymentStatus: 'paid', subscriptionStatus: 'active', amount });
   await Invoice.create({ companyId: req.companyId, subscriptionId: sub._id, amount, status: 'paid', paidAt: new Date() });
   await audit(req, 'subscription.plan_changed', 'Subscription', sub._id, { planSlug, billingCycle });
+  emitCompanyAdmins(req.companyId, 'company:subscription_updated', { planSlug, subscriptionId: sub._id });
   res.json({ success: true, message: `Plan changed to ${plan.planName}`, data: sub });
 });
 
