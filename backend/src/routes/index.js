@@ -147,7 +147,7 @@ router.get('/gate/history', ...guardOrSupervisor, gate.gateHistory);
 router.post('/gate/walk-in', ...guardOrSupervisor, gate.createWalkIn);
 
 // ---------- Reports ----------
-const reportRoles = [requireAuth, requireCompany, requireRole('company_admin', 'hr_manager', 'security_supervisor', 'super_admin')];
+const reportRoles = [requireAuth, requireCompany, requireRole('company_admin', 'hr_manager', 'employee', 'security_supervisor', 'super_admin')];
 router.get('/reports/visitors', ...reportRoles, reports.visitorsReport);
 router.get('/reports/locations', ...reportRoles, reports.locationReport);
 router.get('/reports/gates', ...reportRoles, reports.gateReport);

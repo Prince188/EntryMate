@@ -136,10 +136,10 @@ export function CompanyDashboard() {
                 ))}
                 {!(data.gates || []).length && <p className="text-[12px] text-[#52647A]">No gates configured yet.</p>}
               </div>
-              {canManage && (
+              {isAdmin && (
                 <div className="mt-5 grid grid-cols-2 gap-2">
                   <Link to="/app/gates" className="rounded-md border border-[#DCE5EE] bg-white px-3 py-2 text-center text-[12px] font-medium text-[#243B5A] hover:bg-[#F3F6F9] transition-colors">Manage Gates</Link>
-                  <Link to={isAdmin ? '/app/settings' : '/app/employees'} className="rounded-md border border-[#DCE5EE] bg-white px-3 py-2 text-center text-[12px] font-medium text-[#243B5A] hover:bg-[#F3F6F9] transition-colors">{isAdmin ? 'Office Settings' : 'Employees'}</Link>
+                  <Link to="/app/settings" className="rounded-md border border-[#DCE5EE] bg-white px-3 py-2 text-center text-[12px] font-medium text-[#243B5A] hover:bg-[#F3F6F9] transition-colors">Office Settings</Link>
                 </div>
               )}
             </Card>}
@@ -327,7 +327,6 @@ export function GatePassModal({ pass, onClose }) {
                 <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#52647A]">Gate</span><span className="font-medium text-[#243B5A]">{inv.gateId?.gateName || '—'}</span></p>
                 <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#52647A]">Person to meet</span><span className="font-medium text-[#243B5A]">{inv.hostUserId?.fullName || pass.host?.fullName || '—'}</span></p>
                 <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#52647A]">Visit date</span><span className="font-medium text-[#243B5A]">{fmtDate(inv.visitDate)} {inv.expectedArrival}</span></p>
-                <p className="col-span-2"><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#52647A]">Purpose</span><span className="font-medium text-[#243B5A]">{inv.purpose || '—'}</span></p>
               </div>
               <div className="rounded-md bg-[#F3F6F9] border border-[#DCE5EE] px-5 py-4 text-center">
                 <p className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-[#52647A]">Show this OTP at the gate</p>
@@ -406,9 +405,22 @@ export function CreateInvitationPage() {
   const activeGates = gates.filter((g) => g.status === 'active');
   const isEmployee = user?.role === 'employee';
 
+  const resetForm = () => {
+    setResult(null);
+    setShowCreatedPass(false);
+    setError('');
+    setForm((f) => ({
+      visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', vehicleNumber: '',
+      hostUserId: isEmployee ? (user?._id || '') : (['company_admin', 'hr_manager'].includes(user?.role) ? (user?._id || '') : ''),
+      locationId: f.locationId, gateId: f.gateId,
+      department: user?.department || '', purpose: '', visitDate: todayISO(),
+      expectedArrival: '', expectedDeparture: '', notes: '', approveImmediately: false,
+    }));
+  };
+
   return (
     <div className="invitation-page">
-      <PageHeader title="Create Visitor Invitation" subtitle="Pre-register a visitor. They’ll get a gate pass once approved." />
+      <PageHeader title="Create Visitor Invitation" subtitle={isEmployee ? 'Pre-register your visitor — their gate pass is issued right away.' : 'Pre-register a visitor. They’ll get a gate pass once approved.'} />
       {result ? (
         <Card className="p-6 sm:p-8 text-center">
           <CheckCircle2 className="mx-auto h-14 w-14 text-zinc-900" />
@@ -421,7 +433,7 @@ export function CreateInvitationPage() {
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
             <Link to="/app/visitors"><Button variant="secondary">Go to Visitors</Button></Link>
-            <Button onClick={() => setResult(null)}>Create another</Button>
+            <Button onClick={resetForm}>Create another</Button>
           </div>
           {result.gatePass && showCreatedPass && <div className="mt-6 text-left"><GatePassModal pass={{ ...result.gatePass, referenceId: result.invitation.referenceId, invitation: { ...result.invitation, visitorId: result.visitor, locationId: locations.find((l) => l._id === result.invitation.locationId), gateId: gates.find((g) => g._id === result.invitation.gateId), hostUserId: hosts.find((h) => h._id === result.invitation.hostUserId) } }} onClose={() => setShowCreatedPass(false)} /></div>}
         </Card>
@@ -471,10 +483,10 @@ export function CreateInvitationPage() {
                     </Field>
                   </>
                 )}
-                <Field label="Visit date" required><Input type="date" required value={form.visitDate} onChange={set('visitDate')} /></Field>
+                <Field label="Visit date" required><Input type="date" required min={todayISO()} value={form.visitDate} onChange={set('visitDate')} /></Field>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="Expected arrival"><Input value={form.expectedArrival} onChange={set('expectedArrival')} placeholder="10:30 AM" /></Field>
-                  <Field label="Expected departure"><Input value={form.expectedDeparture} onChange={set('expectedDeparture')} placeholder="12:00 PM" /></Field>
+                  <Field label="Expected arrival"><Input type="time" value={form.expectedArrival} onChange={set('expectedArrival')} /></Field>
+                  <Field label="Expected departure"><Input type="time" value={form.expectedDeparture} onChange={set('expectedDeparture')} /></Field>
                 </div>
                 <div className="sm:col-span-2"><Field label="Purpose of visit"><Textarea value={form.purpose} onChange={set('purpose')} placeholder="Project kickoff meeting…" /></Field></div>
               </div>

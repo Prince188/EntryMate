@@ -285,6 +285,8 @@ export function PeoplePage({ security = false }) {
 
 // ---------------- Reports ----------------
 export function ReportsPage() {
+  const { user } = useAuth();
+  const isCompanyAdmin = ['company_admin', 'super_admin'].includes(user?.role);
   const [from, setFrom] = useState(''); const [to, setTo] = useState('');
   const [tab, setTab] = useState('overview');
   const [data, setData] = useState(null);
@@ -306,13 +308,13 @@ export function ReportsPage() {
       const [visitors, gateReports, deptReports, guards] = await Promise.all([
         client.get('/reports/visitors', { params }).then((r) => r.data.data),
         client.get('/reports/gates', { params }).then((r) => r.data.data),
-        client.get('/reports/departments', { params }).then((r) => r.data.data),
-        client.get('/reports/guards', { params: { ...(from && { from }), ...(to && { to }) } }).then((r) => r.data.data),
+        isCompanyAdmin ? client.get('/reports/departments', { params }).then((r) => r.data.data) : Promise.resolve([]),
+        isCompanyAdmin ? client.get('/reports/guards', { params: { ...(from && { from }), ...(to && { to }) } }).then((r) => r.data.data) : Promise.resolve([]),
       ]);
       setData({ visitors, gateReports, deptReports, guards });
     } catch (e) { show(apiErrorMessage(e, 'Could not load reports'), 'error'); }
     finally { setBusy(false); }
-  }, [from, to, gateFilter, statusFilter, show]);
+  }, [from, to, gateFilter, statusFilter, isCompanyAdmin, show]);
   useEffect(() => { load(); }, [load]);
 
   const download = (kind) => {
@@ -336,7 +338,7 @@ export function ReportsPage() {
 
   return (
     <div>
-      <PageHeader title="Reports & Analytics" subtitle="Visitor volumes by day, gate, department and guard activity." actions={(
+      <PageHeader title="Reports & Analytics" subtitle={isCompanyAdmin ? 'Visitor volumes by day, gate, department and guard activity.' : 'View and download your own visitor logs.'} actions={(
         <>
           <Button variant="secondary" onClick={() => download('excel')}><FileSpreadsheet className="h-4 w-4" /> Excel</Button>
           <Button variant="secondary" onClick={() => download('csv')}><Download className="h-4 w-4" /> CSV</Button>
@@ -356,7 +358,7 @@ export function ReportsPage() {
               setFrom(''); setTo(''); setGateFilter(''); setStatusFilter('');
             }}>Clear filters</Button>
           )}
-          {['overview', 'gates', 'departments', 'guards'].map((t) => (
+          {(isCompanyAdmin ? ['overview', 'gates', 'departments', 'guards'] : ['overview', 'gates']).map((t) => (
             <button key={t} onClick={() => setTab(t)} className={`rounded-full px-4 py-2 text-sm font-semibold capitalize ${tab === t ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`}>{t}</button>
           ))}
           {busy && <span className="ml-auto text-xs text-zinc-500 self-center">Updating…</span>}

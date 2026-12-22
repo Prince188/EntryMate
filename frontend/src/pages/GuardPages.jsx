@@ -4,7 +4,7 @@ import { ScanLine, KeyRound, Search, UserCheck, Users, History, LogOut as LogOut
 import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { Badge, Button, Card, EmptyState, Field, Input, Select, Spinner, StatCard, Textarea, Toast, useToast } from '../components/ui';
-import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying } from '../utils/format';
+import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying, ID_PROOF_LABELS } from '../utils/format';
 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
@@ -424,7 +424,12 @@ export function GuardWalkInPage() {
   const { gates, gateId, setGateId, user } = useGuardGates();
   const [employees, setEmployees] = useState([]);
   const [locations, setLocations] = useState([]);
-  const [form, setForm] = useState({ visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', hostUserId: '', purpose: '', locationId: '', gateId: '' });
+  const emptyWalkIn = {
+    visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', vehicleNumber: '',
+    accompanyingCount: 0, accompanyingNames: [], idProofType: '', idProofLast4: '',
+    hostUserId: '', purpose: '', locationId: '', gateId: '',
+  };
+  const [form, setForm] = useState(emptyWalkIn);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -441,10 +446,39 @@ export function GuardWalkInPage() {
   }, [form.gateId, gates]);
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const setAccompanyingCount = (next) => {
+    const count = Math.max(0, Math.min(20, Number(next) || 0));
+    setForm((f) => {
+      const names = [...f.accompanyingNames];
+      while (names.length < count) names.push('');
+      return { ...f, accompanyingCount: count, accompanyingNames: names };
+    });
+  };
+  const setGuestName = (idx, value) => {
+    setForm((f) => {
+      const names = [...f.accompanyingNames];
+      names[idx] = value;
+      return { ...f, accompanyingNames: names };
+    });
+  };
   const submit = async (e) => {
-    e.preventDefault(); setError(''); setBusy(true);
+    e.preventDefault(); setError('');
+    if (form.idProofType && form.idProofLast4.trim().length !== 4) {
+      setError('Enter the last 4 characters of the selected ID, or clear the ID type.');
+      return;
+    }
+    const guestNames = form.accompanyingNames.slice(0, form.accompanyingCount).map((n) => n.trim());
+    if (form.accompanyingCount > 0 && guestNames.some((n) => !n)) {
+      setError('Please enter the full name of each accompanying guest.');
+      return;
+    }
+    setBusy(true);
     try {
-      const { data } = await client.post('/gate/walk-in', form);
+      const { data } = await client.post('/gate/walk-in', {
+        ...form,
+        accompanyingNames: guestNames,
+        idProofLast4: form.idProofLast4.trim().toUpperCase(),
+      });
       setResult(data.data);
       show(data.message || 'Walk-in submitted');
     } catch (err) { setError(apiErrorMessage(err, 'Could not register walk-in')); }
@@ -473,7 +507,7 @@ export function GuardWalkInPage() {
           )}
           <div className="mt-5 flex flex-wrap justify-center gap-2">
             <Link to="/guard/expected"><Button variant="secondary"><Eye className="h-4 w-4" /> View Expected</Button></Link>
-            <Button onClick={() => { setResult(null); setForm({ visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', hostUserId: '', purpose: '', locationId: form.locationId, gateId: form.gateId }); }}>Register another</Button>
+            <Button onClick={() => { setResult(null); setForm({ ...emptyWalkIn, locationId: form.locationId, gateId: form.gateId }); }}>Register another</Button>
           </div>
         </Card>
       ) : (
@@ -485,6 +519,34 @@ export function GuardWalkInPage() {
               <Field label="Mobile number" required><Input required value={form.visitorPhone} onChange={set('visitorPhone')} placeholder="+91 …" inputMode="tel" className="!py-3" /></Field>
               <Field label="Email (optional)"><Input type="email" value={form.visitorEmail} onChange={set('visitorEmail')} placeholder="visitor@example.com" className="!py-3" /></Field>
               <Field label="Organization"><Input value={form.visitorOrganization} onChange={set('visitorOrganization')} placeholder="Company" className="!py-3" /></Field>
+              <Field label="Vehicle number"><Input value={form.vehicleNumber} onChange={set('vehicleNumber')} placeholder="GJ 05 AB 1234" className="!py-3" /></Field>
+              <Field label="Accompanying guests" hint="0 if arriving alone">
+                <div className="inline-flex items-center rounded-md border border-[#DCE5EE] bg-white overflow-hidden">
+                  <button type="button" aria-label="Decrease accompanying guests" disabled={form.accompanyingCount <= 0} onClick={() => setAccompanyingCount(form.accompanyingCount - 1)} className="px-3.5 py-2.5 text-[15px] font-semibold text-[#243B5A] hover:bg-[#F3F6F9] disabled:opacity-40">−</button>
+                  <input type="text" inputMode="numeric" aria-label="Accompanying guests count" value={form.accompanyingCount} onChange={(e) => setAccompanyingCount(e.target.value.replace(/[^\d]/g, ''))} className="w-14 border-x border-[#DCE5EE] py-2.5 text-center text-[13px] font-semibold tabular-nums text-[#243B5A] focus:outline-none" />
+                  <button type="button" aria-label="Increase accompanying guests" disabled={form.accompanyingCount >= 20} onClick={() => setAccompanyingCount(form.accompanyingCount + 1)} className="px-3.5 py-2.5 text-[15px] font-semibold text-[#243B5A] hover:bg-[#F3F6F9] disabled:opacity-40">+</button>
+                </div>
+              </Field>
+            </div>
+            {form.accompanyingCount > 0 && (
+              <div className="grid sm:grid-cols-2 gap-3 rounded-md border border-[#DCE5EE] bg-[#F3F6F9] p-3.5">
+                {Array.from({ length: form.accompanyingCount }).map((_, idx) => (
+                  <Field key={idx} label={`Guest ${idx + 1} full name`} required>
+                    <Input required maxLength={100} value={form.accompanyingNames[idx] || ''} onChange={(e) => setGuestName(idx, e.target.value)} placeholder={`Full name of guest ${idx + 1}`} />
+                  </Field>
+                ))}
+              </div>
+            )}
+            <div className="grid sm:grid-cols-2 gap-4">
+              <Field label="Govt / Company ID type (optional)">
+                <Select value={form.idProofType} onChange={(e) => setForm({ ...form, idProofType: e.target.value, ...(e.target.value ? {} : { idProofLast4: '' }) })} className="!py-3">
+                  <option value="">None / Not provided</option>
+                  {Object.entries(ID_PROOF_LABELS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                </Select>
+              </Field>
+              <Field label="Last 4 digits of ID" hint="Only last 4 characters">
+                <Input maxLength={4} disabled={!form.idProofType} value={form.idProofLast4} onChange={(e) => setForm({ ...form, idProofLast4: e.target.value.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() })} placeholder={form.idProofType ? 'e.g. 1234' : 'Select ID type first'} className="font-mono uppercase tracking-widest !py-3" />
+              </Field>
             </div>
             <Field label="Person to meet" required>
               <Select required value={form.hostUserId} onChange={set('hostUserId')} className="!py-3">

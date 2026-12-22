@@ -2,7 +2,7 @@ const { z } = require('zod');
 const Company = require('../models/Company');
 const User = require('../models/User');
 const { Location, Gate } = require('../models/LocationGate');
-const { Visitor, VisitorInvitation, GatePass, VisitorLog } = require('../models/Visitor');
+const { Visitor, VisitorInvitation, GatePass, VisitorLog, ID_PROOF_TYPES } = require('../models/Visitor');
 const { ApiError, asyncHandler, audit, hashWithPepper, startOfDay, endOfDay } = require('../utils/helpers');
 const { sendEmail } = require('../services/notificationService');
 
@@ -117,23 +117,80 @@ async function verifyCommon(req, { gateId, via }) {
   return gate;
 }
 
+const MAX_VERIFY_FAILURES = 5;
+const VERIFY_LOCK_MS = 5 * 60 * 1000;
+const verifyFailuresByGuard = new Map();
+
+function guardFailureKey(req) {
+  return `${req.companyId}:${req.user._id}`;
+}
+
+function assertVerifyNotLocked(req) {
+  const key = guardFailureKey(req);
+  const entry = verifyFailuresByGuard.get(key);
+  if (!entry) return;
+  if (entry.lockedUntil && entry.lockedUntil > Date.now()) {
+    const mins = Math.max(1, Math.ceil((entry.lockedUntil - Date.now()) / 60000));
+    throw new ApiError(429, `Too many wrong OTP attempts. Wait ${mins} minute(s) before trying again.`, 'OTP_LOCKED');
+  }
+  if (entry.lockedUntil && entry.lockedUntil <= Date.now()) {
+    verifyFailuresByGuard.delete(key);
+  }
+}
+
+function recordVerifyFailure(req) {
+  const key = guardFailureKey(req);
+  const now = Date.now();
+  const prev = verifyFailuresByGuard.get(key);
+  const count = (!prev || now - prev.lastAt > VERIFY_LOCK_MS) ? 1 : prev.count + 1;
+  const lockedUntil = count >= MAX_VERIFY_FAILURES ? now + VERIFY_LOCK_MS : 0;
+  verifyFailuresByGuard.set(key, { count, lastAt: now, lockedUntil });
+  return { count, locked: lockedUntil > 0 };
+}
+
+function clearVerifyFailures(req) {
+  verifyFailuresByGuard.delete(guardFailureKey(req));
+}
+
+async function incrementPassFailure(passId) {
+  const updated = await GatePass.findByIdAndUpdate(passId, { $inc: { failedAttempts: 1 } }, { new: true });
+  if (updated && updated.failedAttempts >= MAX_VERIFY_FAILURES && updated.status === 'active') {
+    updated.status = 'expired';
+    await updated.save();
+  }
+  return updated;
+}
+
 /** Step 1: verify OTP/QR → returns visitor summary for guard to CONFIRM entry (no state change beyond attempt counting). */
 const verifyOtp = asyncHandler(async (req, res) => {
   const { otp, gateId } = z.object({ otp: z.string().min(4).max(12), gateId: z.string() }).parse(req.body);
   const gate = await verifyCommon(req, { gateId, via: 'otp' });
+  assertVerifyNotLocked(req);
   const otpHash = hashWithPepper(otp.trim());
   // OTPs are per-invitation; find candidate passes in this company with matching hash
   const passes = await GatePass.find({ companyId: req.companyId, otpHash }).lean();
-  if (!passes.length) throw new ApiError(400, 'Invalid OTP', 'INVALID_OTP');
+  if (!passes.length) {
+    const { locked } = recordVerifyFailure(req);
+    if (locked) throw new ApiError(429, 'Too many wrong OTP attempts. Wait 5 minutes before trying again.', 'OTP_LOCKED');
+    throw new ApiError(400, 'Invalid OTP', 'INVALID_OTP');
+  }
   const pass = passes[0];
+  if ((pass.failedAttempts || 0) >= MAX_VERIFY_FAILURES) {
+    throw new ApiError(400, 'This pass is locked after too many failed attempts. Ask the visitor to request a new pass from their host.', 'PASS_LOCKED');
+  }
   const ctx = await loadPassContext(req, gate, pass);
   if (pass.status === 'cancelled') throw new ApiError(400, 'This invitation has been cancelled', 'CANCELLED');
   if (pass.status === 'used') throw new ApiError(400, 'This pass has already been used', 'ALREADY_USED');
-  if (new Date(pass.validUntil) < new Date() || new Date(pass.otpExpiresAt) < new Date()) {
-    // count attempt but don't reveal more than needed
-    throw new ApiError(400, 'OTP has expired. Ask the visitor to request a new pass from their host.', 'EXPIRED_OTP');
+  try {
+    if (new Date(pass.validUntil) < new Date() || new Date(pass.otpExpiresAt) < new Date()) {
+      throw new ApiError(400, 'OTP has expired. Ask the visitor to request a new pass from their host.', 'EXPIRED_OTP');
+    }
+    await validatePassCommon(req, gate, ctx);
+  } catch (err) {
+    await incrementPassFailure(pass._id);
+    throw err;
   }
-  await validatePassCommon(req, gate, ctx);
+  clearVerifyFailures(req);
   res.json({
     success: true, data: {
       verified: true, via: 'otp', invitationId: ctx.inv._id, referenceId: ctx.inv.referenceId,
@@ -360,12 +417,21 @@ const gateHistory = asyncHandler(async (req, res) => {
 // ---------- Walk-in ----------
 const createWalkIn = asyncHandler(async (req, res) => {
   const data = z.object({
-    visitorName: z.string().min(2), visitorPhone: z.string().min(7),
-    visitorEmail: z.string().email().optional().or(z.literal('')),
-    visitorOrganization: z.string().optional().default(''),
-    hostUserId: z.string(), purpose: z.string().optional().default(''),
+    visitorName: z.string().trim().min(2), visitorPhone: z.string().trim().min(7),
+    visitorEmail: z.string().trim().email().optional().or(z.literal('')),
+    visitorOrganization: z.string().trim().optional().default(''),
+    vehicleNumber: z.string().trim().optional().default(''),
+    accompanyingCount: z.coerce.number().int().min(0).max(20).optional().default(0),
+    accompanyingNames: z.array(z.string().trim().max(100)).max(20).optional().default([]),
+    idProofType: z.enum(ID_PROOF_TYPES).optional().default(''),
+    idProofLast4: z.string().trim().max(4).regex(/^[A-Za-z0-9]{0,4}$/, 'Enter only the last 4 alphanumeric characters').optional().default(''),
+    hostUserId: z.string(), purpose: z.string().trim().optional().default(''),
     locationId: z.string().optional(), gateId: z.string(),
   }).parse(req.body);
+  const guestNames = (data.accompanyingNames || []).slice(0, data.accompanyingCount).map((n) => n.trim()).filter(Boolean);
+  if (data.accompanyingCount > 0 && guestNames.length < data.accompanyingCount) {
+    throw new ApiError(400, 'Please enter the full name of each accompanying guest.', 'MISSING_GUEST_NAMES');
+  }
   assertGuardGate(req, data.gateId);
   const gate = await Gate.findOne({ _id: data.gateId, companyId: req.companyId });
   if (!gate) throw new ApiError(404, 'Gate not found');
@@ -375,7 +441,10 @@ const createWalkIn = asyncHandler(async (req, res) => {
   if (!host) throw new ApiError(400, 'Selected employee does not belong to your company', 'TENANT_MISMATCH');
   const company = await Company.findById(req.companyId);
   const { _findOrCreateVisitor } = require('./visitorController');
-  const visitor = await _findOrCreateVisitor(req.companyId, { fullName: data.visitorName, email: data.visitorEmail || '', phone: data.visitorPhone, organization: data.visitorOrganization, branchId: loc._id });
+  const visitor = await _findOrCreateVisitor(req.companyId, {
+    fullName: data.visitorName, email: data.visitorEmail || '', phone: data.visitorPhone,
+    organization: data.visitorOrganization, vehicleNumber: data.vehicleNumber, branchId: loc._id,
+  });
   if (visitor.isBlacklisted) throw new ApiError(403, 'This visitor is blacklisted and cannot enter.', 'BLACKLISTED');
   const year = new Date().getFullYear();
   const count = await VisitorInvitation.countDocuments({ referenceId: { $regex: `^EM-${year}-` } });
@@ -385,6 +454,8 @@ const createWalkIn = asyncHandler(async (req, res) => {
     referenceId: `EM-${year}-${String(count + 1).padStart(6, '0')}`,
     hostUserId: host._id, locationId: loc._id, branchId: loc._id, gateId: gate._id,
     department: host.department || '', purpose: data.purpose,
+    accompanyingCount: data.accompanyingCount, accompanyingNames: guestNames,
+    idProofType: data.idProofType, idProofLast4: (data.idProofLast4 || '').toUpperCase(),
     visitDate: new Date(), expectedArrival: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     approvalStatus: autoApprove ? 'approved' : 'pending_approval',
     invitationSource: 'walk_in', createdBy: req.user._id, walkInRequestedBy: req.user._id,

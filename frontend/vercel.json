@@ -1,0 +1,29 @@
+{
+  "cleanUrls": true,
+  "rewrites": [
+    {
+      "source": "/api/v1/:path*",
+      "destination": "https://entrymate.onrender.com/api/v1/:path*"
+    },
+    {
+      "source": "/app/:path*",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/guard/:path*",
+      "destination": "/guard.html"
+    },
+    {
+      "source": "/super/:path*",
+      "destination": "/super.html"
+    },
+    {
+      "source": "/register-visitor/:path*",
+      "destination": "/register-visitor.html"
+    },
+    {
+      "source": "/activate-account",
+      "destination": "/reset-password.html"
+    }
+  ]
+}

@@ -67,10 +67,10 @@ export default function App() {
             <Route path="/app/registration-links" element={<RegistrationLinksPage />} />
             <Route path="/app/approvals" element={<ApprovalsPage />} />
             <Route path="/app/locations" element={<Navigate to="/app/settings" replace />} />
-            <Route path="/app/gates" element={<ProtectedRoute roles={['company_admin', 'hr_manager']}><GatesPage /></ProtectedRoute>} />
-            <Route path="/app/employees" element={<ProtectedRoute roles={['company_admin', 'hr_manager']}><PeoplePage security={false} /></ProtectedRoute>} />
-            <Route path="/app/security" element={<ProtectedRoute roles={['company_admin', 'hr_manager']}><PeoplePage security /></ProtectedRoute>} />
-            <Route path="/app/reports" element={<ProtectedRoute roles={['company_admin', 'hr_manager']}><ReportsPage /></ProtectedRoute>} />
+            <Route path="/app/gates" element={<ProtectedRoute roles={adminRoles}><GatesPage /></ProtectedRoute>} />
+            <Route path="/app/employees" element={<ProtectedRoute roles={adminRoles}><PeoplePage security={false} /></ProtectedRoute>} />
+            <Route path="/app/security" element={<ProtectedRoute roles={adminRoles}><PeoplePage security /></ProtectedRoute>} />
+            <Route path="/app/reports" element={<ProtectedRoute roles={companyRoles}><ReportsPage /></ProtectedRoute>} />
             <Route path="/app/audit" element={<ProtectedRoute roles={adminRoles}><CompanyAuditLogsPage /></ProtectedRoute>} />
             <Route path="/app/subscription" element={<ProtectedRoute roles={adminRoles}><SubscriptionPage /></ProtectedRoute>} />
             <Route path="/app/settings" element={<ProtectedRoute roles={adminRoles}><CompanySettingsPage /></ProtectedRoute>} />

@@ -79,7 +79,9 @@ async function buildInvitation(req, data, { source = 'manual', createdBy = null,
   if (visitor.isBlacklisted) throw new ApiError(403, 'This visitor is blacklisted by your company and cannot be invited.', 'BLACKLISTED');
   const company = await Company.findById(req.companyId);
   let status = forceStatus || 'pending_approval';
-  if (data.approveImmediately && ['company_admin', 'hr_manager'].includes(req.user.role)) status = 'approved';
+  if ((data.approveImmediately && ['company_admin', 'hr_manager'].includes(req.user.role)) || (req.user.role === 'employee' && forceStatus !== 'pending_approval')) {
+    status = 'approved';
+  }
 
   const invitation = await VisitorInvitation.create({
     companyId: req.companyId, visitorId: visitor._id, referenceId: await nextReferenceId(company.companyCode),
@@ -367,9 +369,14 @@ const linkSubmissions = asyncHandler(async (req, res) => {
 });
 
 const updateLink = asyncHandler(async (req, res) => {
-  const link = await RegistrationLink.findOne({ _id: req.params.id, companyId: req.companyId });
+  const q = { _id: req.params.id, companyId: req.companyId };
+  if (!isCompanyWideViewer(req.user)) {
+    q.$or = [{ createdBy: req.user._id }, { assignedApprover: req.user._id }, { hostUserId: req.user._id }];
+  }
+  const link = await RegistrationLink.findOne(q);
   if (!link) throw new ApiError(404, 'Registration link not found');
   const data = z.object({ status: z.enum(['active', 'inactive']).optional(), linkName: z.string().optional(), assignedApprover: z.string().optional(), expiresAt: z.string().optional() }).parse(req.body);
+  if (!isCompanyWideViewer(req.user)) delete data.assignedApprover;
   Object.assign(link, data);
   if (data.expiresAt) link.expiresAt = new Date(data.expiresAt);
   await link.save();
@@ -377,7 +384,11 @@ const updateLink = asyncHandler(async (req, res) => {
   res.json({ success: true, data: link });
 });
 const deleteLink = asyncHandler(async (req, res) => {
-  const existing = await RegistrationLink.findOneAndUpdate({ _id: req.params.id, companyId: req.companyId }, { status: 'inactive' }, { new: true });
+  const q = { _id: req.params.id, companyId: req.companyId };
+  if (!isCompanyWideViewer(req.user)) {
+    q.$or = [{ createdBy: req.user._id }, { assignedApprover: req.user._id }, { hostUserId: req.user._id }];
+  }
+  const existing = await RegistrationLink.findOneAndUpdate(q, { status: 'inactive' }, { new: true });
   if (!existing) throw new ApiError(404, 'Registration link not found');
   await audit(req, 'registration_link.revoked', 'RegistrationLink', existing._id);
   res.json({ success: true, message: 'Registration link revoked', data: existing });
@@ -488,7 +499,7 @@ const submitPublic = asyncHandler(async (req, res) => {
 // ---------- Approvals ----------
 const listPending = asyncHandler(async (req, res) => {
   const q = { companyId: req.companyId, approvalStatus: 'pending_approval' };
-  if (req.user.role === 'employee') q.hostUserId = req.user._id;
+  if (!isCompanyWideViewer(req.user)) Object.assign(q, ownVisitorScope(req.user));
   const total = await VisitorInvitation.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
   const items = await VisitorInvitation.find(q).sort({ createdAt: -1 }).skip(skip).limit(limit)
@@ -498,10 +509,8 @@ const listPending = asyncHandler(async (req, res) => {
 });
 
 function assertCanApprove(req, inv) {
-  if (!['company_admin', 'hr_manager'].includes(req.user.role)) {
-    if (!(req.user.role === 'employee' && inv.hostUserId.toString() === req.user._id.toString())) {
-      throw new ApiError(403, 'Only the meeting host, HR/Manager or Company Admin can approve this request');
-    }
+  if (!canAccessInvitation(req.user, inv)) {
+    throw new ApiError(403, 'Only the meeting host or Company Admin can approve this request');
   }
   if (inv.approvalStatus !== 'pending_approval') throw new ApiError(400, `This request is ${inv.approvalStatus.replace(/_/g, ' ')} and cannot be ${inv.approvalStatus === 'rejected' ? 'approved' : 'actioned'} now`);
 }

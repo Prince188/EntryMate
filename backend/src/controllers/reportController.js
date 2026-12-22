@@ -10,14 +10,22 @@ function dateRange(req) {
 function oid(v) { try { return new (require('mongoose').Types.ObjectId)(v); } catch { return v; } }
 function baseQuery(req) {
   const q = { companyId: oid(req.companyId) };
+  const adminWide = ['company_admin', 'super_admin'].includes(req.user.role);
   if (req.query.from || req.query.to) q.visitDate = dateRange(req);
   if (req.query.locationId) q.locationId = oid(req.query.locationId);
   if (req.query.gateId) q.gateId = oid(req.query.gateId);
-  if (req.query.department) q.department = req.query.department;
-  if (req.query.hostUserId) q.hostUserId = oid(req.query.hostUserId);
+  if (adminWide && req.query.department) q.department = req.query.department;
+  if (adminWide && req.query.hostUserId) q.hostUserId = oid(req.query.hostUserId);
   if (req.query.status) q.approvalStatus = req.query.status;
   if (req.user.role === 'employee') q.hostUserId = oid(req.user._id.toString());
-  if (req.user.role === 'security_guard') q.gateId = { $in: (req.user.assignedGates || []).map((g) => oid(g.toString())) };
+  if (req.user.role === 'hr_manager') {
+    const uid = oid(req.user._id.toString());
+    q.$or = [{ hostUserId: uid }, { createdBy: uid }];
+  }
+  if (['security_guard', 'security_supervisor'].includes(req.user.role)) {
+    const gates = (req.user.assignedGates || []).map((g) => oid(g.toString()));
+    if (req.user.role === 'security_guard' || gates.length) q.gateId = { $in: gates };
+  }
   return q;
 }
 const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
@@ -40,23 +48,30 @@ const visitorsReport = asyncHandler(async (req, res) => {
   ]);
   const byStatus = Object.fromEntries(byStatusAgg.map((r) => [r._id, r.count]));
   let rows = null;
+  const isSupervisor = req.user.role === 'security_supervisor';
+  const maskPhone = (p) => {
+    const d = String(p || '').replace(/\D/g, '');
+    if (!d) return '';
+    return d.length <= 3 ? '*'.repeat(d.length) : `${'*'.repeat(d.length - 3)}${d.slice(-3)}`;
+  };
   if (req.query.export === 'csv') {
     const items = await VisitorInvitation.find(q).sort({ visitDate: -1 }).limit(5000)
       .populate('visitorId').populate('hostUserId', 'fullName').populate('locationId', 'locationName').populate('gateId', 'gateName').lean();
-    const csv = toCsv(items, [
+    const cols = [
       { key: 'referenceId', label: 'Reference' },
       { label: 'Visitor', get: (r) => r.visitorId?.fullName },
-      { label: 'Phone', get: (r) => r.visitorId?.phone },
-      { label: 'Organization', get: (r) => r.visitorId?.organization },
+      { label: 'Phone', get: (r) => (isSupervisor ? maskPhone(r.visitorId?.phone) : r.visitorId?.phone) },
+      ...(isSupervisor ? [] : [{ label: 'Organization', get: (r) => r.visitorId?.organization }]),
       { label: 'Host', get: (r) => r.hostUserId?.fullName },
       { label: 'Location', get: (r) => r.locationId?.locationName },
       { label: 'Gate', get: (r) => r.gateId?.gateName },
-      { key: 'purpose', label: 'Purpose' },
+      ...(isSupervisor ? [] : [{ key: 'purpose', label: 'Purpose' }]),
       { key: 'department', label: 'Department' },
       { key: 'approvalStatus', label: 'Status' },
       { label: 'VisitDate', get: (r) => new Date(r.visitDate).toISOString() },
       { key: 'expectedArrival', label: 'ExpectedArrival' },
-    ]);
+    ];
+    const csv = toCsv(items, cols);
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="entrymate-visitors.csv"');
     return res.send(csv);
@@ -65,8 +80,14 @@ const visitorsReport = asyncHandler(async (req, res) => {
     // Excel-friendly TSV
     const items = await VisitorInvitation.find(q).sort({ visitDate: -1 }).limit(5000)
       .populate('visitorId').populate('hostUserId', 'fullName').populate('locationId', 'locationName').populate('gateId', 'gateName').lean();
-    const headers = ['Reference', 'Visitor', 'Phone', 'Host', 'Location', 'Gate', 'Purpose', 'Department', 'Status', 'VisitDate'];
-    const lines = items.map((r) => [r.referenceId, r.visitorId?.fullName, r.visitorId?.phone, r.hostUserId?.fullName, r.locationId?.locationName, r.gateId?.gateName, r.purpose, r.department, r.approvalStatus, new Date(r.visitDate).toISOString()].map((v) => String(v ?? '').replace(/\t/g, ' ')).join('\t'));
+    const headers = isSupervisor
+      ? ['Reference', 'Visitor', 'Phone', 'Host', 'Location', 'Gate', 'Department', 'Status', 'VisitDate']
+      : ['Reference', 'Visitor', 'Phone', 'Host', 'Location', 'Gate', 'Purpose', 'Department', 'Status', 'VisitDate'];
+    const lines = items.map((r) => (
+      isSupervisor
+        ? [r.referenceId, r.visitorId?.fullName, maskPhone(r.visitorId?.phone), r.hostUserId?.fullName, r.locationId?.locationName, r.gateId?.gateName, r.department, r.approvalStatus, new Date(r.visitDate).toISOString()]
+        : [r.referenceId, r.visitorId?.fullName, r.visitorId?.phone, r.hostUserId?.fullName, r.locationId?.locationName, r.gateId?.gateName, r.purpose, r.department, r.approvalStatus, new Date(r.visitDate).toISOString()]
+    ).map((v) => String(v ?? '').replace(/\t/g, ' ')).join('\t'));
     res.setHeader('Content-Type', 'text/tab-separated-values');
     res.setHeader('Content-Disposition', 'attachment; filename="entrymate-visitors.xls"');
     return res.send([headers.join('\t'), ...lines].join('\n'));
@@ -104,6 +125,9 @@ const gateReport = asyncHandler((req, res) => groupReport(req, res, 'gateId', 'g
 const departmentReport = asyncHandler((req, res) => groupReport(req, res, 'department', null, null));
 
 const guardReport = asyncHandler(async (req, res) => {
+  if (!['company_admin', 'security_supervisor', 'super_admin'].includes(req.user.role)) {
+    throw new ApiError(403, 'Only Company Admin or Security Supervisor can view guard activity reports', 'FORBIDDEN');
+  }
   const q = { companyId: oid(req.companyId) };
   if (req.query.from || req.query.to) q.checkInTime = dateRange(req);
   if (req.user.role === 'security_guard') q.checkedInBy = oid(req.user._id.toString());

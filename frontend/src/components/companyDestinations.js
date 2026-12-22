@@ -4,9 +4,8 @@ import {
 } from 'lucide-react';
 
 export function companyDestinations(user, pending = 0) {
-  const manage = ['company_admin', 'hr_manager'].includes(user?.role);
   const admin = user?.role === 'company_admin';
-  const invite = manage || user?.canInviteVisitors !== false;
+  const invite = ['company_admin', 'hr_manager'].includes(user?.role) || user?.canInviteVisitors !== false;
   return [
     {
       title: 'Visitor workspace',
@@ -17,20 +16,15 @@ export function companyDestinations(user, pending = 0) {
         ] : []),
         { to: '/app/visitors', icon: Users, title: 'Visitors', description: 'Search visits and view their status.' },
         { to: '/app/approvals', icon: CheckCircle2, title: 'Approvals', description: 'Review pending visitor requests.', count: pending },
+        { to: '/app/reports', icon: FileText, title: 'Reports', description: admin ? 'Explore and export visit reports.' : 'View and download your own visitor logs.' },
       ],
     },
-    ...(manage ? [{
-      title: 'Office management',
+    ...(admin ? [{
+      title: 'Administration',
       items: [
         { to: '/app/gates', icon: DoorOpen, title: 'Gates', description: 'Manage office entrances.' },
         { to: '/app/employees', icon: Users, title: 'Employees', description: 'Manage staff and their workspace roles.' },
         { to: '/app/security', icon: ShieldCheck, title: 'Security team', description: 'View and manage guard assignments.' },
-        { to: '/app/reports', icon: FileText, title: 'Reports', description: 'Explore and export visit reports.' },
-      ],
-    }] : []),
-    ...(admin ? [{
-      title: 'Administration',
-      items: [
         { to: '/app/settings', icon: Settings, title: 'Office settings', description: 'Update company and office details.' },
         { to: '/app/subscription', icon: CreditCard, title: 'Subscription', description: 'View your plan and usage.' },
         { to: '/app/audit', icon: ClipboardList, title: 'Audit logs', description: 'Review recorded workspace activity.' },

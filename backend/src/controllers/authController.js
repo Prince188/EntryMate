@@ -16,15 +16,24 @@ function publicUser(user) {
   };
 }
 
+function refreshCookieOptions() {
+  const isProd = process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: true,
+    sameSite: isProd ? 'none' : 'lax',
+    secure: isProd,
+    path: '/api/v1/auth',
+  };
+}
+
 async function issueTokens(res, user) {
   const refresh = signRefresh(user);
   user.refreshTokenHash = sha256(refresh);
   user.lastLoginAt = new Date();
   await user.save();
   res.cookie('refreshToken', refresh, {
-    httpOnly: true, sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    maxAge: 7 * 24 * 3600 * 1000, path: '/api/v1/auth',
+    ...refreshCookieOptions(),
+    maxAge: 7 * 24 * 3600 * 1000,
   });
   return signAccess(user);
 }
@@ -80,7 +89,7 @@ const logout = asyncHandler(async (req, res) => {
       await User.findByIdAndUpdate(payload.sub, { refreshTokenHash: null });
     } catch {}
   }
-  res.clearCookie('refreshToken', { path: '/api/v1/auth' });
+  res.clearCookie('refreshToken', refreshCookieOptions());
   res.json({ success: true, message: 'Logged out' });
 });
 

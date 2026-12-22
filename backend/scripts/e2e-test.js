@@ -159,20 +159,32 @@ async function main() {
   r = await call('POST', '/gate/verify-qr', { token: GT, body: { qrToken: qr2, gateId: mainGate._id } });
   check('QR verify works for self-registered visitor', r.status === 200 && r.json.data.verified === true && r.json.data.purpose === undefined && r.json.data.accompanyingCount === 2 && r.json.data.accompanyingNames?.[0] === 'Amit Shah' && r.json.data.idProofLast4 === '4321' && r.json.data.assetsCarried === '1 Dell laptop', JSON.stringify(r.json).slice(0, 200));
 
-  // 11. walk-in flow
+  // 11. walk-in flow (with accompanying guests, vehicle, ID check + host-scoped approval)
   const guardGates = (await call('GET', '/gates?limit=100', { token: GT })).json.data;
   const walkGate = guardGates.find((g) => g._id === mainGate._id);
-  r = await call('POST', '/gate/walk-in', { token: GT, body: { visitorName: 'Walk In Person', visitorPhone: '+91 90000 33333', hostUserId: rohan._id, purpose: 'Urgent docs', locationId: surat._id, gateId: walkGate._id } });
+  r = await call('POST', '/gate/walk-in', {
+    token: GT,
+    body: {
+      visitorName: 'Walk In Person', visitorPhone: '+91 90000 33333', vehicleNumber: 'GJ 05 XY 9999',
+      accompanyingCount: 1, accompanyingNames: ['Walk Guest'], idProofType: 'pan', idProofLast4: '9876',
+      hostUserId: rohan._id, purpose: 'Urgent docs', locationId: surat._id, gateId: walkGate._id,
+    },
+  });
   check('walk-in creates pending request', r.status === 201 && r.json.data.invitation.approvalStatus === 'pending_approval', JSON.stringify(r.json).slice(0, 300));
   const walkInvId = r.json.data.invitation._id;
   r = await call('POST', `/approvals/${walkInvId}/approve`, { token: HT, body: {} });
-  check('host/HR approves walk-in', r.status === 200);
+  check('HR cannot approve another employee walk-in (403)', r.status === 403);
+  r = await call('POST', `/approvals/${walkInvId}/approve`, { token: ET, body: {} });
+  check('host employee approves own walk-in', r.status === 200);
   r = await call('POST', '/gate/check-in', { token: GT, body: { invitationId: walkInvId, gateId: walkGate._id, via: 'otp' } });
   check('guard checks in approved walk-in', r.status === 200 && r.json.data.invitation.approvalStatus === 'checked_in', JSON.stringify(r.json).slice(0, 220));
 
   // 11b. Role-based host/approver auto-lock for employees vs delegation for HR
   r = await call('POST', '/registration-links', { token: ET, body: { linkName: 'Emp Link', locationId: surat._id, assignedApprover: hrL.user._id, hostUserId: hrL.user._id, expiresInDays: 2, maxSubmissions: 1 } });
   check('employee link forces approver & host to self', r.status === 201 && r.json.data.assignedApprover === rohan._id && r.json.data.hostUserId === rohan._id && r.json.data.department === (rohan.department || ''), JSON.stringify(r.json).slice(0, 220));
+  const empLinkId = r.json.data._id;
+  r = await call('DELETE', `/registration-links/${empLinkId}`, { token: HT });
+  check('HR cannot revoke employee-owned link (404)', r.status === 404);
   r = await call('POST', '/visitors/invitations', {
     token: ET,
     body: {
@@ -181,7 +193,7 @@ async function main() {
       locationId: surat._id, gateId: visitorGate._id, purpose: 'Code review', visitDate: todayStr,
     },
   });
-  check('employee invitation forces host & dept to self', r.status === 201 && r.json.data.invitation.hostUserId === rohan._id && r.json.data.invitation.department === (rohan.department || '') && r.json.data.invitation.approvalStatus === 'pending_approval', JSON.stringify(r.json).slice(0, 220));
+  check('employee invitation forces host & dept to self and auto-approves', r.status === 201 && r.json.data.invitation.hostUserId === rohan._id && r.json.data.invitation.department === (rohan.department || '') && r.json.data.invitation.approvalStatus === 'approved' && /^\d{6}$/.test(r.json.data.gatePass?.otp || ''), JSON.stringify(r.json).slice(0, 220));
   const empSelfInvId = r.json.data.invitation._id;
   // Employee creates a second HR-only invitation test: HR creates an invitation for HR self
   r = await call('POST', '/visitors/invitations', {
@@ -287,7 +299,10 @@ async function main() {
   check('gate report', r.status === 200 && Array.isArray(r.json.data));
   const csvRes = await fetch(`${base}/reports/visitors?export=csv`, { headers: { Authorization: `Bearer ${AT}` } });
   const csvText = await csvRes.text();
-  check('CSV export', csvRes.status === 200 && csvText.includes('Reference') && csvText.includes('EM-'));
+  check('CSV export (Admin)', csvRes.status === 200 && csvText.includes('Reference') && csvText.includes('EM-'));
+  const empCsvRes = await fetch(`${base}/reports/visitors?export=csv`, { headers: { Authorization: `Bearer ${ET}` } });
+  const empCsvText = await empCsvRes.text();
+  check('employee downloads own visitor CSV & excludes HR guests', empCsvRes.status === 200 && empCsvText.includes('Emp Self Guest') && !empCsvText.includes('HR Own Guest'));
 
   // 15. super admin upgrades Company B to Business -> 3rd gate activates
   const plans = (await call('GET', '/admin/plans', { token: ST })).json.data;
@@ -303,6 +318,13 @@ async function main() {
   await call('PATCH', `/visitors/${invC._id}/cancel`, { token: HT, body: {} });
   r = await call('POST', '/gate/verify-otp', { token: GT, body: { otp: otpC, gateId: visitorGate._id } });
   check('cancelled invitation pass rejected', r.status === 400 && /cancelled/i.test(r.json.message), JSON.stringify(r.json).slice(0, 180));
+
+  // 17. Wrong OTP brute-force lockout (5 consecutive wrong attempts -> 429 OTP_LOCKED)
+  let lockRes = null;
+  for (let i = 0; i < 5; i++) {
+    lockRes = await call('POST', '/gate/verify-otp', { token: GT, body: { otp: '000000', gateId: visitorGate._id } });
+  }
+  check('5 wrong OTP attempts trigger guard lockout (429)', lockRes.status === 429 && lockRes.json.code === 'OTP_LOCKED', JSON.stringify(lockRes.json).slice(0, 180));
 
   console.log(`\n==== ${passed} passed, ${failed} failed ====`);
   server.close();
