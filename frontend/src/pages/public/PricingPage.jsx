@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Check } from 'lucide-react';
 import client from '../../api/client';
 import { HomeHeader, HomeFooter } from './HomeChrome';
 import { PlanIllustration } from './WorkplaceIllustrations';
 import './homepage.css';
+import './pricing-plans.css';
 import { useAuth } from '../../context/AuthContext';
+import AnimatedPrice from './AnimatedPrice';
 import { IN_RUPEE } from '../../utils/format';
 
 const FALLBACK = [
@@ -59,6 +61,7 @@ const FALLBACK = [
 export default function PricingPage() {
   const { user } = useAuth();
   const [plans, setPlans] = useState([]);
+  const [billing, setBilling] = useState('monthly');
 
   const dashboardDest = user
     ? user.role === 'super_admin'
@@ -96,105 +99,77 @@ export default function PricingPage() {
           </div>
         </section>
 
-        {/* Plans Table */}
-        <section className="border-b border-[#D4E6E3] bg-[#FFFFFF]">
-          <div className="mx-auto home-width py-16 sm:py-24">
-            <div className="hidden border-b border-[#173A40] pb-3 md:grid md:grid-cols-[1.1fr_1fr_1.6fr_auto] md:gap-8">
-              {['Plan', 'Limits', 'Includes', 'Price'].map((h, i) => (
-                <span
-                  key={h}
-                  className={`font-mono text-[10px] uppercase tracking-[0.14em] text-[#506C70] ${
-                    i === 3 ? 'w-44 text-right' : ''
-                  }`}
-                >
-                  {h}
-                </span>
-              ))}
+        <section className="pricing-plans" aria-labelledby="plans-heading">
+          <div className="home-width">
+            <div className="plans-heading">
+              <div>
+                <p className="plans-eyebrow">Subscription plans</p>
+                <h2 id="plans-heading">Choose your plan</h2>
+                <p>Find the right fit for your locations, gates and team.</p>
+              </div>
+              <div className="billing-switch" role="group" aria-label="Billing period">
+                {['monthly', 'annual'].map((period) => (
+                  <button key={period} type="button" aria-pressed={billing === period}
+                    onClick={() => setBilling(period)}>
+                    {period === 'monthly' ? 'Monthly' : 'Annual'}
+                  </button>
+                ))}
+              </div>
             </div>
-
-            <div className="border-t border-[#D4E6E3] md:border-t-0">
+            <div className="plan-cards">
               {rows.map((p) => {
                 const popular = p.slug === 'growth';
+                const yearlyAtMonthlyRate = Number(p.monthlyPrice) * 12;
+                const annualSavings = yearlyAtMonthlyRate - Number(p.annualPrice);
+                const showAnnualOffer = billing === 'annual' && !p.isCustom && yearlyAtMonthlyRate > 0 && annualSavings > 0;
+                const limits = [
+                  p.locationLimit >= 100 ? 'Custom locations' : `${p.locationLimit} location${p.locationLimit === 1 ? '' : 's'}`,
+                  p.gateLimit >= 500 ? 'Custom gates' : `${p.gateLimit} gates`,
+                  p.staffLimit >= 1000 ? 'Custom staff limit' : `${p.staffLimit} staff`,
+                  p.guardLimit >= 1000 ? 'Custom security team' : `${p.guardLimit} security staff`,
+                ];
                 return (
-                  <div
-                    key={p.planName}
-                    className="grid items-start gap-4 border-b border-[#D4E6E3] py-7 md:grid-cols-[1.1fr_1fr_1.6fr_auto] md:gap-8"
-                  >
-                    <div>
-                      <h3 className="flex items-center gap-2 text-[16px] font-semibold text-[#173A40]">
-                        {p.planName}
-                        {popular && (
-                          <span className="rounded bg-[#173A40] px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.1em] text-[#FFFFFF]">
-                            Recommended
+                  <article key={p.planName} className={`plan-card${popular ? ' plan-card--recommended' : ''}`}>
+                    <div className="plan-card-title">
+                      <h3>{p.planName}</h3>
+                      {popular && <span>Recommended</span>}
+                    </div>
+                    <div className="plan-price">
+                      {showAnnualOffer && (
+                        <div className="annual-offer">
+                          <span className="annual-original"><s>{IN_RUPEE(yearlyAtMonthlyRate)}</s> / year</span>
+                          <span className="annual-saving">
+                            {Number(p.annualPrice) === Number(p.monthlyPrice) * 10
+                              ? '2 months free'
+                              : `Save ${Math.round(annualSavings / yearlyAtMonthlyRate * 100)}%`}
                           </span>
-                        )}
-                      </h3>
-                    </div>
-                    <div>
-                      <p className="text-[12px] text-[#506C70]">
-                        {p.locationLimit >= 100
-                          ? 'Custom locations'
-                          : `${p.locationLimit} location${p.locationLimit > 1 ? 's' : ''}`}
-                        {' · '}
-                        {p.gateLimit >= 500 ? 'custom gates' : `${p.gateLimit} gates`}
-                      </p>
-                      <p className="text-[12px] text-[#506C70]">
-                        {p.staffLimit >= 1000 ? 'Custom staff' : `${p.staffLimit} staff`}
-                        {' · '}
-                        {p.guardLimit >= 1000 ? 'custom security team' : `${p.guardLimit} security staff`}
-                      </p>
-                    </div>
-
-                    <p className="text-[12px] leading-relaxed text-[#506C70] md:hidden">
-                      {(p.features || []).slice(0, 3).join(' · ')}
-                    </p>
-
-                    <ul className="hidden space-y-1.5 md:block">
-                      {(p.features || []).map((f) => (
-                        <li key={f} className="text-[12px] text-[#506C70]">
-                          — {f}
-                        </li>
-                      ))}
-                    </ul>
-
-                    <div className="md:w-44 md:text-right">
-                      <p className="text-[26px] font-semibold tabular-nums tracking-[-0.02em] text-[#173A40]">
-                        {p.isCustom ? 'Custom' : IN_RUPEE(p.monthlyPrice)}
-                        <span className="text-[12px] font-normal text-[#506C70]">
-                          {p.isCustom ? '' : ' /month'}
-                        </span>
-                      </p>
-                      {!p.isCustom && (
-                        <p className="text-[11px] text-[#506C70]">
-                          {IN_RUPEE(p.annualPrice)} billed yearly
-                        </p>
+                        </div>
                       )}
-                      <Link
-                        to="/login"
-                        className={`mt-3 inline-flex items-center gap-1.5 rounded-md px-4 py-2 text-[13px] font-medium transition-colors ${
-                          popular
-                            ? 'bg-[#173A40] text-[#FFFFFF] hover:bg-[#087E8B]'
-                            : 'border border-[#D4E6E3] bg-[#FFFFFF] text-[#173A40] hover:border-[#087E8B]'
-                        }`}
-                      >
-                        {p.isCustom ? 'Talk to sales' : 'Workspace login'} <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
+                      {p.isCustom ? <strong>Custom</strong> : <AnimatedPrice value={billing === 'annual' ? p.annualPrice : p.monthlyPrice} />}
+                      {!p.isCustom && <span> / {billing === 'annual' ? 'year' : 'month'}</span>}
                     </div>
-                  </div>
+                    <p className="plan-billing-note">
+                      {p.isCustom ? 'Pricing tailored to your needs' : billing === 'annual' ? 'Billed annually' : 'Billed monthly'}
+                    </p>
+                    <Link to="/login" className="plan-action">
+                      {p.isCustom ? 'Talk to sales' : 'Workspace login'} <ArrowRight size={16} />
+                    </Link>
+                    <div className="plan-includes">
+                      <h4>Plan limits</h4>
+                      <ul>{limits.map((limit) => <li key={limit}><Check size={16} />{limit}</li>)}</ul>
+                      <h4>Included features</h4>
+                      <ul>{(p.features || []).map((feature) => <li key={feature}><Check size={16} />{feature}</li>)}</ul>
+                    </div>
+                  </article>
                 );
               })}
             </div>
-
-            <p className="mt-6 max-w-3xl text-[12px] leading-relaxed text-[#506C70]">
-              Every plan includes visitor pre-registration, self-registration links, OTP &amp; QR verification,
-              check-in/check-out and basic reporting. Prices above are loaded live from the EntryMate platform —
-              they are managed by the Super Admin, not hardcoded here.
-            </p>
+            <p className="plans-footnote">Every plan includes visitor pre-registration, self-registration links, OTP and QR verification, check-in, check-out and basic reporting.</p>
           </div>
         </section>
 
         {/* Billing FAQ */}
-        <section className="border-b border-[#D4E6E3] bg-[#F5FAF9]">
+        <section className="border-b border-[#DCE5EE] bg-[#F3F6F9]">
           <div className="mx-auto grid home-width gap-10 py-16 sm:py-20 md:grid-cols-3">
             {[
               [
@@ -210,10 +185,10 @@ export default function PricingPage() {
                 'Subscriptions are billed monthly or annually. In production, activation follows verified payment confirmation from the payment gateway — the website never trusts a browser-side “payment successful” message.',
               ],
             ].map(([q, a], i) => (
-              <div key={q} className="border-t border-[#173A40] pt-5">
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#506C70]">0{i + 1}</p>
-                <h3 className="mt-3 text-[15px] font-semibold text-[#173A40]">{q}</h3>
-                <p className="mt-2 text-[13px] leading-relaxed text-[#506C70]">{a}</p>
+              <div key={q} className="border-t border-[#243B5A] pt-5">
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#52647A]">0{i + 1}</p>
+                <h3 className="mt-3 text-[15px] font-semibold text-[#243B5A]">{q}</h3>
+                <p className="mt-2 text-[13px] leading-relaxed text-[#52647A]">{a}</p>
               </div>
             ))}
           </div>

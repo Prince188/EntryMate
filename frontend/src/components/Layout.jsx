@@ -86,7 +86,7 @@ export function AppLayout({ variant }) {
   if (!isSuper && !isGuard) {
     const atHome = pathname === '/app';
     return (
-      <div className="company-workspace min-h-screen">
+      <div className="workspace-shell company-workspace min-h-screen">
         <header className="company-hub-header">
           <div className="company-hub-header-inner">
             <div className="company-hub-brand">
@@ -114,7 +114,7 @@ export function AppLayout({ variant }) {
   }
 
   return (
-    <div className={`min-h-screen bg-[#F5F5F7] lg:flex ${!isSuper && !isGuard ? 'company-workspace' : ''}`}>
+    <div className="workspace-shell min-h-screen lg:flex">
       {/* Mobile top bar */}
       <header className="workspace-mobile-bar lg:hidden sticky top-0 z-40 flex h-14 items-center justify-between border-b border-[#E5E5E7] bg-white px-4">
         <Logo />

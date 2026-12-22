@@ -1,9 +1,9 @@
 import React from 'react';
 
 // Original line drawings for the public homepage.
-const ink = '#173a40';
-const blue = '#087e8b';
-const pale = '#cceae6';
+const ink = 'var(--art-ink, #304b69)';
+const blue = 'var(--art-blue, #648db3)';
+const pale = 'var(--art-pale, #dce7f1)';
 
 function Drawing({ label, children, viewBox = '0 0 620 460' }) {
   return <svg viewBox={viewBox} role="img" aria-label={label} xmlns="http://www.w3.org/2000/svg">
@@ -54,7 +54,7 @@ function Colleague({ transform }) {
     <path d="M29 46 Q17 39 24 29 Q18 20 29 15 Q30 5 41 8 Q50 -1 60 7 Q72 3 78 13 Q90 17 87 29 Q94 38 85 48 L70 62Z" fill={ink} />
     <path d="M34 32 q12 3 24 -11 q9 11 24 13 l-2 22 q-4 14 -17 19 l1 12 -22 1 2 -17 q-11 -7 -13 -19 q-9 -3 -6 -10 q3 -4 9 1Z" />
     <path d="M40 41 q8 -5 15 0 M63 40 q8 -4 15 0 M54 43 l8 -1 M40 41 q-3 13 6 14 q10 1 10 -12 M63 42 q-2 12 7 12 q9 0 9 -13 M60 48 l-2 12 5 1 M50 65 q7 5 16 -1" fill="none" strokeWidth="2" />
-    <path d="M42 81 q-21 4 -29 23 l-8 39 18 12 14 -9 0 37 57 2 -4 -41 13 7 13 -15 -17 -34 q-6 -15 -35 -21 l-12 13Z" fill="#f5faf9" />
+    <path d="M42 81 q-21 4 -29 23 l-8 39 18 12 14 -9 0 37 57 2 -4 -41 13 7 13 -15 -17 -34 q-6 -15 -35 -21 l-12 13Z" fill="var(--art-wash, #f5faf9)" />
     <path d="M42 81 l10 13 12 -13 M29 104 l-5 38 M83 103 l7 39 M41 114 q17 6 34 0 M40 167 l20 5" fill="none" strokeWidth="2" />
     <path d="M32 17 q4 -6 10 -6 M48 10 q7 -4 14 1 M70 14 q9 3 12 11" fill="none" stroke={pale} strokeWidth="1.7" />
   </g>;
@@ -66,7 +66,7 @@ export function ReceptionIllustration() {
     <path d="M94 135 Q113 63 230 49 Q341 23 492 68 Q568 91 566 181 Q572 251 511 296 Q425 322 313 303 Q202 328 113 268 Q74 224 94 135Z" fill={pale} stroke="none" />
     <path d="M109 100 Q156 62 216 60 M480 78 q52 12 69 46 M103 247 q12 26 40 40" fill="none" stroke={blue} strokeWidth="2" />
     {/* Lobby window */}
-    <path d="M293 69 l98 0 0 113 -98 0Z" fill="#f5faf9" />
+    <path d="M293 69 l98 0 0 113 -98 0Z" fill="var(--art-wash, #f5faf9)" />
     <path d="M302 78 l80 0 0 95 -80 0Z M342 78 l0 95 M302 130 l80 0" fill="none" strokeWidth="2" />
     <path d="M308 122 l13 -24 M350 121 l14 -29" fill="none" stroke={blue} strokeWidth="2" />
     <Colleague transform="translate(268 132) scale(.8)" />
@@ -172,7 +172,7 @@ export function JourneyIllustration() {
   return <Drawing label="Illustration of a visitor arriving at a workplace doorway" viewBox="38 24 552 402">
     <path d="M79 139 Q133 54 264 54 Q439 35 532 127 Q561 219 511 302 Q383 354 210 324 Q76 298 79 139Z" fill={pale} stroke="none" />
     {/* Open office doorway */}
-    <path d="M331 67 h155 v258 H331Z" fill="#f5faf9" />
+    <path d="M331 67 h155 v258 H331Z" fill="var(--art-wash, #f5faf9)" />
     <path d="M343 80 h130 v231 H343Z" fill="white" />
     <path d="M343 80 l76 24 v193 l-76 14Z" fill={blue} />
     <path d="M356 98 l49 16 v87 l-49 -3Z" fill={pale} strokeWidth="2" />
@@ -213,7 +213,7 @@ export function PlanIllustration() {
 export function AboutIllustration() {
   return <Drawing label="Illustration of workplace colleagues welcoming a visitor together" viewBox="38 24 552 402">
     <path d="M79 139 Q126 54 264 54 Q438 35 532 127 Q561 219 511 302 Q383 354 210 324 Q76 298 79 139Z" fill={pale} stroke="none" />
-    <path d="M293 67 h172 v137 H293Z" fill="#f5faf9" />
+    <path d="M293 67 h172 v137 H293Z" fill="var(--art-wash, #f5faf9)" />
     <path d="M303 77 h152 v117 H303Z M379 77 v117 M303 139 h152" fill="none" strokeWidth="2" />
     <path d="M311 127 l20 -37 M391 128 l18 -36" stroke={blue} fill="none" strokeWidth="2" />
     <Colleague transform="translate(109 82) scale(1.35)" />

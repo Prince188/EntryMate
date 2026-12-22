@@ -150,7 +150,7 @@ export function LandingPage() {
 
 export function AuthShell({ title, subtitle, children, variant }) {
   return (
-    <div className={variant === 'login' ? 'login-theme grid min-h-screen bg-white lg:grid-cols-2' : 'grid min-h-screen bg-white lg:grid-cols-2'}>
+    <div className={variant === 'login' ? 'auth-shell login-theme grid min-h-screen bg-white lg:grid-cols-2' : 'auth-shell grid min-h-screen bg-white lg:grid-cols-2'}>
       <div className="flex flex-col">
         <div className="px-6 py-6 sm:px-10">
           <BrandLogo />
@@ -371,7 +371,7 @@ export function VisitorRegistrationPage() {
   if (loading) return <div className="min-h-screen bg-[#F5F5F7] flex items-center justify-center"><Spinner label="Checking your registration link…" /></div>;
 
   return (
-    <div className="min-h-screen bg-[#F5F5F7]">
+    <div className="visitor-registration-theme min-h-screen bg-[#F3F6F9]">
       <header className="border-b border-[#E5E5E7] bg-white">
         <div className="mx-auto max-w-3xl px-4 py-4 flex items-center gap-3">
           <span className="flex h-9 w-9 items-center justify-center rounded-md bg-[#111111] text-white"><ShieldCheck className="h-4 w-4" /></span>

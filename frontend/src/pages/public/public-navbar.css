@@ -1,0 +1,85 @@
+header.home-header {
+  background: #fff;
+  border-bottom-color: #DCE5EE;
+}
+header.home-header.is-compact {
+  background: #fffffff5;
+  border-color: #DCE5EE;
+  box-shadow: 0 8px 24px #243B5A1c;
+  top: 6px;
+  width: min(1050px, max(78%, 820px));
+  border-radius: 12px;
+}
+header.home-header.is-compact .home-nav {
+  width: min(1240px, calc(100% - 80px));
+  min-height: 76px;
+  gap: 22px;
+}
+header.home-header.is-compact .brand-logo--wordmark {
+  width: 164px;
+}
+header.home-header.is-compact .home-nav-links {
+  gap: 28px;
+}
+header.home-header.is-compact .home-nav-actions {
+  gap: 20px;
+}
+header.home-header.is-compact .home-nav-actions > a:not(.home-primary) {
+  padding: 9px 16px;
+}
+header.home-header .home-nav-links > a,
+header.home-header .home-nav-actions > a:not(.home-primary) {
+  color: #243B5A;
+}
+header.home-header .home-nav-links > a:hover,
+header.home-header .home-nav-links > a.nav-active,
+header.home-header .home-nav-actions > a:not(.home-primary):hover {
+  color: #416B95;
+}
+header.home-header .home-nav-links > a::after {
+  background: #0785f8;
+}
+header.home-header .home-nav-actions > a:not(.home-primary) {
+  border: 1px solid #CBD9E6;
+  border-radius: 8px;
+  padding: 9px 16px;
+  transition: background-color .2s ease, color .2s ease;
+}
+header.home-header .home-nav-actions > a:not(.home-primary):hover {
+  background: #F3F6F9;
+}
+header.home-header .home-menu {
+  color: #243B5A;
+  border-color: #CBD9E6;
+  background: #F3F6F9;
+}
+header.home-header a:focus-visible,
+header.home-header button:focus-visible {
+  outline-color: #416B95;
+}
+@media (max-width: 900px) {
+  header.home-header.is-compact {
+    width: calc(100% - 24px);
+  }
+  header.home-header.is-compact .home-nav {
+    min-height: 64px;
+    width: calc(100% - 48px);
+  }
+  header.home-header .home-nav-links.open {
+    border-color: #CBD9E6;
+    box-shadow: 0 12px 24px #243B5A18;
+  }
+  header.home-header .home-mobile-actions > a:first-child {
+    color: #243B5A;
+    font-weight: 600;
+  }
+}
+
+header.home-header .home-primary {
+  background: #416B95;
+  border-color: #416B95;
+}
+header.home-header .home-primary:hover {
+  background: #243B5A;
+  border-color: #243B5A;
+}

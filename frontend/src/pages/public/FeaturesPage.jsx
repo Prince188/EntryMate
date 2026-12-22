@@ -80,22 +80,22 @@ export default function FeaturesPage() {
         </section>
 
         {/* Core Capabilities */}
-        <section className="border-b border-[#D4E6E3] bg-[#FFFFFF]">
+        <section className="border-b border-[#DCE5EE] bg-[#FFFFFF]">
           <div className="mx-auto home-width py-16 sm:py-24">
-            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#506C70]">
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#52647A]">
               Core capabilities
             </p>
-            <h2 className="mt-3 text-[28px] sm:text-[34px] font-semibold leading-[1.1] tracking-[-0.025em] text-[#173A40]">
-              Six things, <span className="text-[#506C70]">done properly.</span>
+            <h2 className="mt-3 text-[28px] sm:text-[34px] font-semibold leading-[1.1] tracking-[-0.025em] text-[#243B5A]">
+              Six things, <span className="text-[#52647A]">done properly.</span>
             </h2>
 
             <div className="mt-10 grid gap-x-14 sm:grid-cols-2">
               {FEATURES.map(([title, text], i) => (
-                <div key={title} className="flex gap-5 border-t border-[#D4E6E3] py-6">
-                  <span className="pt-0.5 font-mono text-[11px] text-[#506C70]">0{i + 1}</span>
+                <div key={title} className="flex gap-5 border-t border-[#DCE5EE] py-6">
+                  <span className="pt-0.5 font-mono text-[11px] text-[#52647A]">0{i + 1}</span>
                   <div>
-                    <h3 className="text-[15px] font-semibold text-[#173A40]">{title}</h3>
-                    <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-[#506C70]">
+                    <h3 className="text-[15px] font-semibold text-[#243B5A]">{title}</h3>
+                    <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-[#52647A]">
                       {text}
                     </p>
                   </div>
@@ -106,20 +106,20 @@ export default function FeaturesPage() {
         </section>
 
         {/* Role Breakdown */}
-        <section className="border-b border-[#D4E6E3] bg-[#F5FAF9]">
+        <section className="border-b border-[#DCE5EE] bg-[#F3F6F9]">
           <div className="mx-auto grid home-width gap-12 py-16 sm:py-24 md:grid-cols-2 md:gap-16">
             <div>
-              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#506C70]">
+              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#52647A]">
                 For companies
               </p>
-              <h2 className="mt-3 text-[24px] sm:text-[28px] font-semibold tracking-[-0.02em] text-[#173A40]">
+              <h2 className="mt-3 text-[24px] sm:text-[28px] font-semibold tracking-[-0.02em] text-[#243B5A]">
                 Companies and hosts
               </h2>
-              <div className="mt-6 border-t border-[#D4E6E3]">
+              <div className="mt-6 border-t border-[#DCE5EE]">
                 {COMPANY_POINTS.map((x) => (
                   <p
                     key={x}
-                    className="border-b border-[#D4E6E3] py-3.5 text-[13px] leading-relaxed text-[#506C70]"
+                    className="border-b border-[#DCE5EE] py-3.5 text-[13px] leading-relaxed text-[#52647A]"
                   >
                     {x}
                   </p>
@@ -128,17 +128,17 @@ export default function FeaturesPage() {
             </div>
 
             <div>
-              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#506C70]">
+              <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#52647A]">
                 For security
               </p>
-              <h2 className="mt-3 text-[24px] sm:text-[28px] font-semibold tracking-[-0.02em] text-[#173A40]">
+              <h2 className="mt-3 text-[24px] sm:text-[28px] font-semibold tracking-[-0.02em] text-[#243B5A]">
                 Security teams
               </h2>
-              <div className="mt-6 border-t border-[#D4E6E3]">
+              <div className="mt-6 border-t border-[#DCE5EE]">
                 {SECURITY_POINTS.map((x) => (
                   <p
                     key={x}
-                    className="border-b border-[#D4E6E3] py-3.5 text-[13px] leading-relaxed text-[#506C70]"
+                    className="border-b border-[#DCE5EE] py-3.5 text-[13px] leading-relaxed text-[#52647A]"
                   >
                     {x}
                   </p>
@@ -149,11 +149,11 @@ export default function FeaturesPage() {
         </section>
 
         {/* Next link */}
-        <section className="bg-[#FFFFFF] border-b border-[#D4E6E3]">
+        <section className="bg-[#FFFFFF] border-b border-[#DCE5EE]">
           <div className="mx-auto home-width py-10">
             <Link
               to="/how-it-works"
-              className="inline-flex items-center gap-1.5 border-b border-[#D4E6E3] pb-1 text-[13px] font-medium text-[#173A40] hover:border-[#173A40] transition-colors"
+              className="inline-flex items-center gap-1.5 border-b border-[#DCE5EE] pb-1 text-[13px] font-medium text-[#243B5A] hover:border-[#243B5A] transition-colors"
             >
               See how a visit moves through it <ArrowUpRight className="h-4 w-4" />
             </Link>

@@ -1,11 +1,11 @@
 .company-workspace {
   --ws-header-height: 72px;
-  --ws-ink: #173a40;
-  --ws-teal: #086d77;
-  --ws-muted: #506c70;
-  --ws-line: #d4e6e3;
-  --ws-wash: #f5faf9;
-  background: #f2f7f6;
+  --ws-ink: #243b5a;
+  --ws-teal: #416b95;
+  --ws-muted: #52647a;
+  --ws-line: #dce5ee;
+  --ws-wash: #f3f6f9;
+  background: #f3f6f9;
   color: var(--ws-ink);
   font-family: Inter, system-ui, sans-serif;
 }
@@ -45,8 +45,8 @@
 .company-workspace .workspace-nav-item:hover { background: var(--ws-wash); color: var(--ws-ink); }
 .company-workspace .workspace-nav-active,
 .company-workspace .workspace-nav-active:hover {
-  background: #d9eeea;
-  color: #075e66;
+  background: #dce7f1;
+  color: #355b80;
   font-weight: 650;
 }
 .company-workspace .workspace-nav-group + .workspace-nav-group {
@@ -217,11 +217,11 @@
   gap: 7px;
   min-height: 38px;
   padding: 6px 12px;
-  border: 1px solid #a9c8c4;
+  border: 1px solid #b8cbdc;
   border-radius: 8px;
 }
 .company-hub-logout:hover,
-.company-hub-back:hover { background: #e5f2ef; }
+.company-hub-back:hover { background: #e3ebf3; }
 .company-hub-main { padding-block: clamp(20px, 3vw, 36px); }
 .company-hub-back {
   display: inline-flex;
@@ -255,7 +255,7 @@
   border-radius: 12px;
   transition: background .15s, border-color .15s;
 }
-.dashboard-hub-card:hover { border-color: var(--ws-teal); background: #fafffe; }
+.dashboard-hub-card:hover { border-color: var(--ws-teal); background: #f3f6f9; }
 .dashboard-hub-icon {
   flex-shrink: 0;
   display: grid;
@@ -263,8 +263,8 @@
   width: 40px;
   height: 40px;
   border-radius: 10px;
-  background: #d9eeea;
-  color: #07545c;
+  background: #dce7f1;
+  color: #355b80;
 }
 .dashboard-hub-copy { flex: 1; min-width: 0; }
 .dashboard-hub-title {
@@ -290,7 +290,7 @@
   background: #fff1d6;
   color: #714600;
 }
-.dashboard-hub-primary { border-color: #79aaa3; }
+.dashboard-hub-primary { border-color: #8ca9c2; }
 @media (max-width: 900px) {
   .dashboard-hub-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -306,12 +306,12 @@
 .company-dashboard .dashboard-actions > a:not(.dashboard-primary-action) {
   background: white;
   color: var(--ws-ink);
-  border: 1px solid #71918c;
+  border: 1px solid #72869b;
 }
 .company-dashboard .dashboard-actions > a:not(.dashboard-primary-action):hover,
 .company-dashboard .dashboard-panels a:hover {
-  background: #e5f2ef;
-  color: #07545c;
+  background: #e3ebf3;
+  color: #355b80;
 }
 .company-dashboard .dashboard-actions > a:not(.dashboard-primary-action) span span,
 .company-dashboard .dashboard-actions > a:not(.dashboard-primary-action) > svg,
@@ -326,24 +326,24 @@
   background: var(--ws-teal);
 }
 .company-dashboard .dashboard-actions > .dashboard-primary-action:hover {
-  background: #07545c;
+  background: #355b80;
 }
-.company-dashboard .dashboard-panels a { color: #075e66; }
-.company-dashboard .dashboard-panels a.rounded-md { border-color: #71918c; }
+.company-dashboard .dashboard-panels a { color: #355b80; }
+.company-dashboard .dashboard-panels a.rounded-md { border-color: #72869b; }
 .company-dashboard .dashboard-panels .dashboard-visitor-name { color: var(--ws-ink); }
 .company-dashboard .dashboard-visitor-name span { color: var(--ws-muted); }
 .company-dashboard .dashboard-panels [data-status] {
   background: #edf3f2;
-  border-color: #bfd4d1;
-  color: #29454a;
+  border-color: #c5d4e2;
+  color: #304157;
   font-size: 12px;
 }
 .company-dashboard .dashboard-panels [data-status="approved"],
 .company-dashboard .dashboard-panels [data-status="active"],
 .company-dashboard .dashboard-panels [data-status="checked_in"] {
-  background: #d9eeea;
-  border-color: #a9d5cc;
-  color: #07545c;
+  background: #dce7f1;
+  border-color: #b8cbdc;
+  color: #355b80;
 }
 .company-dashboard .dashboard-panels [data-status="pending_approval"],
 .company-dashboard .dashboard-panels [data-status="pending_verification"] {
@@ -364,7 +364,7 @@
   position: sticky;
   top: 0;
   z-index: 30;
-  box-shadow: 0 1px 3px #173a400a;
+  box-shadow: 0 1px 3px #243b5a0a;
 }
 .company-workspace .workspace-topbar > div:first-child {
   color: var(--ws-muted);
@@ -374,36 +374,36 @@
   color: var(--ws-ink);
   font-weight: 650;
 }
-.company-workspace .workspace-breadcrumb-divider { color: #62817e; }
+.company-workspace .workspace-breadcrumb-divider { color: #617a93; }
 .company-workspace .workspace-role-label {
   padding: 5px 10px;
-  border: 1px solid #bfd4d1;
+  border: 1px solid #c5d4e2;
   border-radius: 999px;
   background: var(--ws-wash);
-  color: #29454a;
+  color: #304157;
   font-weight: 600;
 }
 .company-workspace .workspace-logout {
   min-height: 34px;
   padding: 6px 11px;
-  border: 1px solid #71918c;
+  border: 1px solid #72869b;
   border-radius: 7px;
   background: white;
   color: var(--ws-ink);
   font-weight: 600;
 }
 .company-workspace .workspace-logout:hover {
-  background: #e5f2ef;
-  color: #07545c;
-  border-color: #506c70;
+  background: #e3ebf3;
+  color: #355b80;
+  border-color: #52647a;
 }
 .company-workspace .workspace-nav-active,
 .company-workspace .workspace-nav-active:hover {
   box-shadow: inset 3px 0 0 var(--ws-teal);
 }
 .company-workspace .workspace-nav-item:not(.workspace-nav-active):hover {
-  background: #e5f2ef;
-  color: #07545c;
+  background: #e3ebf3;
+  color: #355b80;
 }
 .company-workspace .workspace-sidebar > div:last-child > button > span:first-child {
   background: var(--ws-ink);
@@ -427,7 +427,7 @@
 }
 .company-workspace .workspace-mobile-bar button {
   background: var(--ws-wash);
-  border: 1px solid #71918c;
+  border: 1px solid #72869b;
   color: var(--ws-ink);
   padding: 8px;
 }
@@ -449,7 +449,7 @@
   border-radius: 8px;
   padding: 10px 16px;
 }
-:is(.visitors-page, .registration-links-page) > div:first-child button:hover { background: #07545c; }
+:is(.visitors-page, .registration-links-page) > div:first-child button:hover { background: #355b80; }
 .visitors-page .visitor-filters,
 :is(.visitors-page, .registration-links-page) .workspace-data-table {
   border-color: var(--ws-line);
@@ -461,15 +461,15 @@
   min-height: 40px;
   background: white;
   color: var(--ws-ink);
-  border-color: #71918c;
+  border-color: #72869b;
   border-radius: 8px;
 }
 .visitors-page .visitor-filters input::placeholder { color: var(--ws-muted); opacity: 1; }
 .visitors-page .visitor-filters svg { color: var(--ws-muted); }
 :is(.visitors-page, .registration-links-page) .workspace-data-table { overflow: hidden; }
-:is(.visitors-page, .registration-links-page) .workspace-data-table thead { background: #e6f2ef; border-color: var(--ws-line); }
+:is(.visitors-page, .registration-links-page) .workspace-data-table thead { background: #e3ebf3; border-color: var(--ws-line); }
 :is(.visitors-page, .registration-links-page) .workspace-data-table th {
-  color: #29454a;
+  color: #304157;
   font-size: 12px;
   font-weight: 650;
   letter-spacing: .035em;
@@ -483,23 +483,23 @@
 :is(.visitors-page, .registration-links-page) .workspace-data-table tbody tr:hover { background: var(--ws-wash); }
 :is(.visitors-page, .registration-links-page) .workspace-data-table td button {
   background: white;
-  border-color: #71918c;
+  border-color: #72869b;
   color: var(--ws-ink);
   padding: 7px;
 }
-:is(.visitors-page, .registration-links-page) .workspace-data-table td button:hover { background: #e5f2ef; color: #07545c; }
+:is(.visitors-page, .registration-links-page) .workspace-data-table td button:hover { background: #e3ebf3; color: #355b80; }
 :is(.visitors-page, .registration-links-page) .workspace-data-table td button[title="Cancel invitation"] { color: #842b25; }
 :is(.visitors-page, .registration-links-page) .workspace-data-table [data-status] {
   background: #edf3f2;
-  border-color: #bfd4d1;
-  color: #29454a;
+  border-color: #c5d4e2;
+  color: #304157;
   font-size: 12px;
 }
 :is(.visitors-page, .registration-links-page) .workspace-data-table [data-status="approved"],
 :is(.visitors-page, .registration-links-page) .workspace-data-table [data-status="checked_in"] {
-  background: #d9eeea;
-  border-color: #a9d5cc;
-  color: #07545c;
+  background: #dce7f1;
+  border-color: #b8cbdc;
+  color: #355b80;
 }
 :is(.visitors-page, .registration-links-page) .workspace-data-table [data-status="pending_approval"] {
   background: #fff1d6;
@@ -539,7 +539,7 @@
 }
 .invitation-page .invitation-form-card .border-t { border-color: var(--ws-line); }
 .invitation-page .invitation-form-card label > span:first-child {
-  color: #29454a;
+  color: #304157;
   font-size: 14px;
 }
 .invitation-page .invitation-form-card input:not([type="checkbox"]),
@@ -547,7 +547,7 @@
 .invitation-page .invitation-form-card textarea {
   color: var(--ws-ink);
   background: white;
-  border-color: #71918c;
+  border-color: #72869b;
   border-radius: 8px;
   padding: 11px 13px;
   font-size: 15px;
@@ -559,7 +559,7 @@
 }
 .invitation-page .invitation-form-card label:has(input[type="checkbox"]) {
   background: var(--ws-wash);
-  border-color: #a9c8c4;
+  border-color: #b8cbdc;
   border-radius: 8px;
 }
 .invitation-page .invitation-form-card input[type="checkbox"] { accent-color: var(--ws-teal); }
@@ -574,28 +574,28 @@
   border-color: var(--ws-teal);
   color: white;
 }
-.invitation-page .invitation-form-card button[type="submit"]:hover:not(:disabled) { background: #07545c; }
+.invitation-page .invitation-form-card button[type="submit"]:hover:not(:disabled) { background: #355b80; }
 .invitation-page .invitation-form-card button[type="submit"]:disabled {
   background: #dce7e5;
-  color: #506c70;
-  border-color: #bfd4d1;
+  color: #52647a;
+  border-color: #c5d4e2;
 }
 .invitation-page .invitation-form-card button[type="button"] {
   background: white;
   color: var(--ws-ink);
-  border-color: #71918c;
+  border-color: #72869b;
 }
-.invitation-page .invitation-form-card button[type="button"]:hover { background: #e5f2ef; }
+.invitation-page .invitation-form-card button[type="button"]:hover { background: #e3ebf3; }
 
 /* Registration links */
 .registration-links-page .registration-notice {
-  background: #e5f2ef;
-  border-color: #a9c8c4;
+  background: #e3ebf3;
+  border-color: #b8cbdc;
   border-radius: 12px;
   color: var(--ws-ink);
 }
 .registration-links-page .registration-notice > p:first-child,
-.registration-links-page .registration-notice svg { color: #07545c; }
+.registration-links-page .registration-notice svg { color: #355b80; }
 .registration-links-page .registration-notice > p:last-child { color: var(--ws-muted); }
 .registration-links-page > div:first-child button,
 .registration-links-page .registration-notice button,
@@ -607,33 +607,33 @@
 }
 .registration-links-page > div:first-child button:hover,
 .registration-links-page .registration-notice button:hover,
-.registration-links-page .workspace-data-table button:not([title]):hover { background: #07545c; }
+.registration-links-page .workspace-data-table button:not([title]):hover { background: #355b80; }
 .registration-links-page .registration-notice a button {
   background: white;
   color: var(--ws-ink);
-  border-color: #71918c;
+  border-color: #72869b;
 }
 .registration-links-page .workspace-data-table td button {
   background: white;
-  border-color: #71918c;
+  border-color: #72869b;
   color: var(--ws-ink);
   padding: 7px;
 }
-.registration-links-page .workspace-data-table td button:hover { background: #e5f2ef; }
+.registration-links-page .workspace-data-table td button:hover { background: #e3ebf3; }
 .registration-links-page .workspace-data-table td button[title="Revoke link"] { color: #842b25; }
 .registration-links-page .fixed > div:has(> div > form) {
   border-color: var(--ws-line);
   border-radius: 12px;
 }
 .registration-links-page form label > span:first-child {
-  color: #29454a;
+  color: #304157;
   font-size: 14px;
 }
 .registration-links-page form input,
 .registration-links-page form select {
   color: var(--ws-ink);
   background: white;
-  border-color: #71918c;
+  border-color: #72869b;
   border-radius: 8px;
   padding: 11px 13px;
   font-size: 15px;
@@ -645,10 +645,38 @@
   color: white;
   border-radius: 8px;
 }
-.registration-links-page form button[type="submit"]:hover { background: #07545c; }
+.registration-links-page form button[type="submit"]:hover { background: #355b80; }
 .registration-links-page form button[type="button"] {
   background: white;
-  border-color: #71918c;
+  border-color: #72869b;
   color: var(--ws-ink);
   border-radius: 8px;
 }
+.workspace-shell {
+  --ws-ink: #243b5a;
+  --ws-teal: #416b95;
+  --ws-muted: #52647a;
+  --ws-line: #dce5ee;
+  --ws-wash: #f3f6f9;
+  background: var(--ws-wash);
+  color: var(--ws-ink);
+}
+.workspace-shell .workspace-sidebar,
+.workspace-shell .workspace-topbar,
+.workspace-shell .workspace-mobile-bar {
+  border-color: var(--ws-line);
+  background: white;
+}
+.workspace-shell .workspace-nav-item { color: var(--ws-muted); }
+.workspace-shell .workspace-nav-item:hover {
+  background: var(--ws-wash);
+  color: var(--ws-ink);
+}
+.workspace-shell .workspace-nav-active,
+.workspace-shell .workspace-nav-active:hover {
+  background: #dce7f1;
+  color: #355b80;
+}
+.workspace-shell .workspace-topbar-actions,
+.workspace-shell .workspace-logout { color: var(--ws-muted); }
+

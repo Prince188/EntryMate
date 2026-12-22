@@ -1,8 +1,8 @@
 .login-theme {
-  --login-ink: #173a40;
-  --login-teal: #087e8b;
-  --login-muted: #506c70;
-  --login-line: #d4e6e3;
+  --login-ink: #243b5a;
+  --login-teal: #416b95;
+  --login-muted: #52647a;
+  --login-line: #dce5ee;
   color: var(--login-ink);
   font-family: Inter, system-ui, sans-serif;
 }
@@ -45,11 +45,25 @@
 .login-theme form a { color: var(--login-teal); }
 .login-art-panel {
   display: none;
-  background: #f5faf9;
+  background: #f3f6f9;
   border-left: 1px solid var(--login-line);
   padding: clamp(32px, 5vw, 80px);
   align-items: center;
   justify-content: center;
+}
+.auth-shell:not(.login-theme) > aside {
+  background: #20334c;
+}
+.auth-shell:not(.login-theme),
+.visitor-registration-theme {
+  --login-ink: #243b5a;
+  --login-teal: #416b95;
+  --login-muted: #52647a;
+  --login-line: #dce5ee;
+  --art-ink: #304b69;
+  --art-blue: #648db3;
+  --art-pale: #dce7f1;
+  --art-wash: #f3f6f9;
 }
 .login-art-content { width: min(100%, 620px); }
 .login-art-content svg { display: block; width: 100%; height: auto; margin-block: 18px; }

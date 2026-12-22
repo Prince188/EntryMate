@@ -62,15 +62,15 @@ export function Badge({ status, children }) {
   );
 }
 
-/** Primary (black) and secondary (white/bordered) action button. */
+/** Primary and secondary action buttons. */
 export function Button({ children, variant = 'primary', className = '', loading = false, ...props }) {
   const variants = {
-    primary: 'bg-[#111111] hover:bg-[#2C2C2E] text-white border border-[#111111] disabled:bg-[#E5E5E7] disabled:border-[#E5E5E7] disabled:text-[#86868B]',
+    primary: 'bg-[#416B95] hover:bg-[#243B5A] text-white border border-[#416B95] disabled:bg-[#E5E5E7] disabled:border-[#E5E5E7] disabled:text-[#86868B]',
     secondary: 'bg-white hover:bg-[#F5F5F7] text-[#111111] border border-[#E5E5E7] disabled:opacity-50',
     danger: 'bg-[#991B1B] hover:bg-[#7F1D1D] text-white border border-[#991B1B] disabled:opacity-50',
     ghost: 'bg-transparent text-[#6E6E73] hover:bg-[#F5F5F7] hover:text-[#111111] border border-transparent',
-    dark: 'bg-[#111111] hover:bg-[#2C2C2E] text-white border border-[#111111] disabled:opacity-50',
-    accent: 'bg-[#111111] hover:bg-[#2C2C2E] text-white border border-[#111111]',
+    dark: 'bg-[#243B5A] hover:bg-[#304B69] text-white border border-[#243B5A] disabled:opacity-50',
+    accent: 'bg-[#416B95] hover:bg-[#243B5A] text-white border border-[#416B95]',
   };
   return (
     <button

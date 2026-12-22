@@ -72,35 +72,35 @@ export default function HowItWorksPage() {
         </section>
 
         {/* End-to-End Flow */}
-        <section className="border-b border-[#D4E6E3] bg-[#FFFFFF]">
+        <section className="border-b border-[#DCE5EE] bg-[#FFFFFF]">
           <div className="mx-auto grid home-width gap-12 py-16 sm:py-24 lg:grid-cols-12 lg:gap-10">
             <div className="lg:col-span-4">
               <div className="lg:sticky lg:top-24">
-                <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#506C70]">
+                <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#52647A]">
                   End-to-end flow
                 </p>
-                <h2 className="mt-3 text-[28px] sm:text-[32px] font-semibold leading-[1.1] tracking-[-0.025em] text-[#173A40]">
-                  Most visits take <span className="text-[#506C70]">under a minute at the gate.</span>
+                <h2 className="mt-3 text-[28px] sm:text-[32px] font-semibold leading-[1.1] tracking-[-0.025em] text-[#243B5A]">
+                  Most visits take <span className="text-[#52647A]">under a minute at the gate.</span>
                 </h2>
                 <Link
                   to="/login"
-                  className="mt-6 inline-flex items-center gap-1.5 border-b border-[#D4E6E3] pb-1 text-[13px] font-medium text-[#173A40] hover:border-[#173A40] transition-colors"
+                  className="mt-6 inline-flex items-center gap-1.5 border-b border-[#DCE5EE] pb-1 text-[13px] font-medium text-[#243B5A] hover:border-[#243B5A] transition-colors"
                 >
                   Log in to your workspace <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
             </div>
 
-            <div className="self-start border-t border-[#D4E6E3] lg:col-span-8">
+            <div className="self-start border-t border-[#DCE5EE] lg:col-span-8">
               {STEPS.map(([title, text], i) => (
                 <div
                   key={title}
-                  className="grid gap-1 border-b border-[#D4E6E3] py-6 sm:grid-cols-[56px_1fr] sm:gap-6"
+                  className="grid gap-1 border-b border-[#DCE5EE] py-6 sm:grid-cols-[56px_1fr] sm:gap-6"
                 >
-                  <span className="font-mono text-[11px] text-[#506C70]">0{i + 1}</span>
+                  <span className="font-mono text-[11px] text-[#52647A]">0{i + 1}</span>
                   <div>
-                    <h3 className="text-[16px] font-semibold text-[#173A40]">{title}</h3>
-                    <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-[#506C70]">
+                    <h3 className="text-[16px] font-semibold text-[#243B5A]">{title}</h3>
+                    <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-[#52647A]">
                       {text}
                     </p>
                   </div>
@@ -111,24 +111,24 @@ export default function HowItWorksPage() {
         </section>
 
         {/* Roles */}
-        <section className="border-b border-[#D4E6E3] bg-[#F5FAF9]">
+        <section className="border-b border-[#DCE5EE] bg-[#F3F6F9]">
           <div className="mx-auto home-width py-16 sm:py-24">
-            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#506C70]">
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#52647A]">
               Roles
             </p>
-            <h2 className="mt-3 text-[28px] sm:text-[32px] font-semibold leading-[1.1] tracking-[-0.025em] text-[#173A40]">
+            <h2 className="mt-3 text-[28px] sm:text-[32px] font-semibold leading-[1.1] tracking-[-0.025em] text-[#243B5A]">
               Who does what
             </h2>
 
-            <div className="mt-10 grid border-t border-[#D4E6E3] md:grid-cols-3">
+            <div className="mt-10 grid border-t border-[#DCE5EE] md:grid-cols-3">
               {AUDIENCES.map(([title, text], i) => (
                 <div
                   key={title}
-                  className="border-b border-[#D4E6E3] py-6 md:border-b-0 md:border-r md:pr-8 md:last:border-r-0 md:[&:not(:first-child)]:pl-8"
+                  className="border-b border-[#DCE5EE] py-6 md:border-b-0 md:border-r md:pr-8 md:last:border-r-0 md:[&:not(:first-child)]:pl-8"
                 >
-                  <p className="font-mono text-[11px] text-[#506C70]">0{i + 1}</p>
-                  <h3 className="mt-4 text-[15px] font-semibold text-[#173A40]">{title}</h3>
-                  <p className="mt-2 text-[13px] leading-relaxed text-[#506C70]">{text}</p>
+                  <p className="font-mono text-[11px] text-[#52647A]">0{i + 1}</p>
+                  <h3 className="mt-4 text-[15px] font-semibold text-[#243B5A]">{title}</h3>
+                  <p className="mt-2 text-[13px] leading-relaxed text-[#52647A]">{text}</p>
                 </div>
               ))}
             </div>

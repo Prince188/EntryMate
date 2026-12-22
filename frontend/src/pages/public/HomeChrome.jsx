@@ -2,6 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import { ArrowRight, ArrowUp, ArrowUpRight, Mail, Menu, X } from 'lucide-react';
 import BrandLogo from '../../components/BrandLogo';
+import './public-navbar.css';
+import './public-footer.css';
+import './public-theme.css';
 
 const links = [['Product', '/features'], ['Solutions', '/how-it-works'], ['Pricing', '/pricing'], ['About', '/about']];
 
