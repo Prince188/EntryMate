@@ -183,6 +183,27 @@
 }
 
 /* About page */
+.about-company {
+  padding-block: clamp(32px, 4vw, 60px);
+  background: #f3f6f9;
+  border-block: 1px solid #dce5ee;
+}
+.about-company-inner {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  align-items: center;
+  gap: 20px 48px;
+}
+.about-company h2 { margin-top: 10px; }
+.about-company-inner > p {
+  max-width: 620px;
+  color: #52647a;
+  font-size: clamp(16px, 1.3vw, 19px);
+  line-height: 1.6;
+}
+@media (max-width: 720px) {
+  .about-company-inner { grid-template-columns: 1fr; gap: 12px; }
+}
 .about-design .about-story, .about-design .about-sectors, .about-design .about-principles {
   padding-block: clamp(48px, 7vw, 96px);
   border-bottom: 1px solid var(--line);

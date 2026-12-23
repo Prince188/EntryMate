@@ -2,6 +2,26 @@ header.home-header {
   background: #fff;
   border-bottom-color: #DCE5EE;
 }
+.public-brand-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex-shrink: 0;
+  gap: 3px;
+}
+.public-brand-byline {
+  color: #52647A;
+  font-size: 11px;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: .01em;
+}
+header.home-header.is-compact .public-brand-byline { font-size: 10px; }
+@media (max-width: 600px) {
+  .public-brand-stack .brand-logo--wordmark { width: 120px; }
+  .public-brand-byline { font-size: 10px; }
+  header.home-header.is-compact .brand-logo--wordmark { width: 112px; }
+}
 header.home-header.is-compact {
   background: #fffffff5;
   border-color: #DCE5EE;

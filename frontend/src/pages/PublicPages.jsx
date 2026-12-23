@@ -154,6 +154,7 @@ export function AuthShell({ title, subtitle, children, variant }) {
       <div className="flex flex-col">
         <div className="px-6 py-6 sm:px-10">
           <BrandLogo />
+          {['login', 'register'].includes(variant) && <p className="auth-parent-brand">by Inoverse Technologies</p>}
         </div>
         <div className="flex flex-1 items-center justify-center px-6 pb-16 pt-4 sm:px-10">
           <div className="w-full max-w-sm">
@@ -248,7 +249,7 @@ export function LoginPage() {
 
 export function RegisterCompanyPage() {
   return (
-    <AuthShell title="Company onboarding" subtitle="Company workspaces are created and provisioned by EntryMate Super Admin.">
+    <AuthShell variant="register" title="Company onboarding" subtitle="Company workspaces are created and provisioned by EntryMate Super Admin.">
       <div className="space-y-4">
         <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] p-4 text-[13px] leading-relaxed text-[#52647A]">
           Public self-registration is disabled. If your organization is onboarding onto EntryMate, please contact your EntryMate account administrator to provision your company workspace and owner invitation.

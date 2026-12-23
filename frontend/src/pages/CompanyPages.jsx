@@ -158,11 +158,12 @@ export function CompanyDashboard() {
     }
   };
   const pendingCount = data?.pendingApprovals ?? 0;
-  const pendingPreview = (data?.pendingApprovalList || []).slice(0, 2);
+  const pendingPreview = (data?.pendingApprovalList || []).slice(0, 3);
   const pendingRemaining = Math.max(0, pendingCount - pendingPreview.length);
   const insideCount = data?.currentlyInside ?? 0;
-  const insidePreview = (data?.insideVisitors || []).slice(0, 2);
+  const insidePreview = (data?.insideVisitors || []).slice(0, 3);
   const insideRemaining = Math.max(0, insideCount - insidePreview.length);
+  const expectedCount = data?.expectedTodayCount ?? data?.expectedTodayList?.length ?? 0;
   return (
     <div className="company-dashboard role-dashboard">
       <div className="dashboard-heading">
@@ -178,8 +179,170 @@ export function CompanyDashboard() {
       </div>
       {error && <div className="mb-4 rounded-md bg-red-50 border border-red-200 px-4 py-3 text-[13px] text-[#991B1B]">{error}</div>}
       {!data && !error && <Spinner label="Loading activity…" />}
+      <div className="dashboard-columns">
+      <div className="dashboard-main-column">
       {data && (
         <>
+          <div className="dashboard-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+            <StatCard animated icon={Users} label={date ? 'Visitors on date' : 'Visitors across all dates'} value={data.visitorsToday} />
+            <StatCard animated icon={UserCheck} label="Approved visits" value={data.expectedVisitors} sub={date ? 'For selected date' : 'Across all dates'} />
+            <StatCard
+              animated
+              icon={Clock}
+              label="Currently inside"
+              value={data.currentlyInside}
+              sub={insideCount > 0 ? 'Live now — open list' : 'No one inside'}
+              className={`dashboard-inside-metric ${insideCount > 0 ? 'is-live' : ''}`}
+              to="/app/visitors?status=checked_in"
+              linkLabel={`Currently inside: ${insideCount}. Open inside visitors.`}
+            />
+            <StatCard
+              animated
+              icon={Hourglass}
+              label="Pending approvals"
+              value={data.pendingApprovals}
+              sub={pendingCount > 0 ? 'Action needed — open queue' : 'All clear'}
+              className={`dashboard-pending-metric ${pendingCount > 0 ? 'is-attention' : ''}`}
+              to="/app/approvals"
+              linkLabel={`Pending approvals: ${pendingCount}. Open approval queue.`}
+            />
+          </div>
+
+          <Card className="mt-4 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE5EE]">
+              <div>
+                <h3 className="text-[15px] font-semibold text-[#243B5A] flex items-center gap-2">
+                  {date ? `Expected on ${fmtDate(date)}` : 'Expected today'}
+                  <span className="inline-flex items-center justify-center rounded-full bg-[#F3F6F9] border border-[#DCE5EE] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#243B5A]">
+                    Total {expectedCount}
+                  </span>
+                </h3>
+                <p className="text-[12px] text-[#52647A]">Approved visitors scheduled to arrive {date ? 'on the selected date' : 'today'}.</p>
+              </div>
+              <Link to={`/app/visitors?status=approved&date=${date || todayISO()}`} className="text-[12px] font-medium text-[#416B95] hover:underline">
+                View all approved
+              </Link>
+            </div>
+            {data.expectedTodayList?.length ? (
+              <div className="mt-3 grid gap-3 md:grid-cols-2">
+                {data.expectedTodayList.slice(0, 4).map((inv) => {
+                  const hostId = inv.hostUserId?._id || inv.hostUserId;
+                  const canViewPass = isAdmin || (hostId && user?._id && String(hostId) === String(user._id)) || (isManager && inv.createdBy && String(inv.createdBy) === String(user._id));
+                  return (
+                    <div key={inv._id} className="flex items-center justify-between gap-3 rounded-lg border border-[#DCE5EE] bg-[#F3F6F9]/60 px-3.5 py-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-white text-[#243B5A] text-[11px] font-semibold">
+                          {(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-semibold text-[#243B5A] truncate">
+                            {inv.visitorId?.fullName}
+                            {inv.visitorId?.organization && <span className="font-normal text-[#52647A]"> · {inv.visitorId.organization}</span>}
+                          </p>
+                          <p className="text-[12px] text-[#52647A] truncate">
+                            {inv.expectedArrival || 'Anytime'} · Meets {inv.hostUserId?.fullName || '—'} · {inv.gateId?.gateName || 'Gate'}
+                          </p>
+                          <p className="text-[11px] font-mono text-[#52647A]">{inv.referenceId}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {inv.invitationSource === 'walk_in' ? (
+                          <Badge status="approved">Walk-in approved</Badge>
+                        ) : canViewPass ? (
+                          <Button variant="secondary" className="!px-2.5 !py-1.5 !text-[12px]" onClick={() => viewExpectedPass(inv)}>
+                            <RefreshCw className="h-3.5 w-3.5" /> Pass
+                          </Button>
+                        ) : (
+                          <Badge status="approved" />
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="py-5 text-center text-[13px] text-[#52647A]">
+                No approved visitors expected {date ? 'on this date' : 'today'}.
+              </p>
+            )}
+            {expectedCount > 4 && <div className="dashboard-more-footer">
+              <Link to={`/app/visitors?status=approved&date=${date || todayISO()}`} className="dashboard-more-button">
+                More ({expectedCount - 4}) <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>}
+          </Card>
+
+        </>
+      )}
+      <section className="dashboard-hub" aria-label="Workspace tools">
+        {companyDestinations(user, data?.pendingApprovals).map((group) => (
+          <div className="dashboard-hub-group" key={group.title}>
+            <h2>{group.title}</h2>
+            <div className="dashboard-hub-grid">
+              {group.items.map(({ to, icon: Icon, title, description, primary, count }) => (
+                <Link key={to} to={to} className={`dashboard-hub-card ${primary ? 'dashboard-hub-primary' : ''}`}>
+                  <span className="dashboard-hub-icon"><Icon size={20} strokeWidth={1.8} /></span>
+                  <span className="dashboard-hub-copy">
+                    <span className="dashboard-hub-title">{title}{count > 0 && <span className="dashboard-hub-count"><AnimatedNumber value={count} /></span>}</span>
+                    <span className="dashboard-hub-description">{description}</span>
+                  </span>
+                  <span className="dashboard-hub-arrow" aria-hidden="true">→</span>
+                </Link>
+              ))}
+            </div>
+          </div>
+        ))}
+      </section>
+      {data && (
+        <>
+          <div className={`dashboard-panels mt-6 grid gap-4 ${canManage ? 'lg:grid-cols-3' : ''}`}>
+            <Card className={`p-5 ${canManage ? 'lg:col-span-2' : ''}`}>
+              <div className="flex items-center justify-between pb-3 border-b border-[#DCE5EE]">
+                <h3 className="text-[14px] font-semibold text-[#243B5A]">Recent visitor activity</h3>
+                <Link to="/app/visitors" className="text-[12px] font-medium text-[#243B5A] hover:underline">View all</Link>
+              </div>
+              <div className="divide-y divide-[#DCE5EE]">
+                {data.recentActivity?.length ? data.recentActivity.map((inv) => (
+                  <div key={inv._id} className="flex flex-wrap items-center gap-3 py-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] text-[11px] font-medium">
+                      {(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
+                    </span>
+                    <div className="flex-1 min-w-[160px]">
+                      <p className="dashboard-visitor-name text-[13px] font-medium text-[#243B5A]">{inv.visitorId?.fullName} <span className="font-normal text-[#52647A]">· meets {inv.hostUserId?.fullName}</span></p>
+                      <p className="text-[12px] text-[#52647A]"><span className="font-mono">{inv.referenceId}</span> · {inv.isMultiDay && inv.visitEndDate ? `${fmtDate(inv.visitDate)} – ${fmtDate(inv.visitEndDate)}` : `${fmtDate(inv.visitDate)} ${inv.expectedArrival}`} · {inv.locationId?.locationName} / {inv.gateId?.gateName}</p>
+                    </div>
+                    <Badge status={inv.approvalStatus} />
+                  </div>
+                )) : <p className="py-8 text-center text-[13px] text-[#52647A]">No visitor activity yet. Create your first invitation.</p>}
+              </div>
+            </Card>
+            {canManage && <Card className="p-5">
+              <h3 className="text-[14px] font-semibold text-[#243B5A] pb-3 border-b border-[#DCE5EE]">Office &amp; gates</h3>
+              <div className="mt-3 space-y-2.5 text-[13px]">
+                <p className="flex justify-between"><span className="text-[#52647A] flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5" />Office</span><b className="font-semibold text-[#243B5A] truncate max-w-[160px]">{data.locations?.[0]?.locationName || company?.companyName}</b></p>
+                <p className="flex justify-between"><span className="text-[#52647A] flex items-center gap-1.5"><DoorOpen className="h-3.5 w-3.5" />Active gates</span><b className="font-semibold tabular-nums text-[#243B5A]"><AnimatedNumber value={data.activeGates} /></b></p>
+              </div>
+              <div className="mt-4 border-t border-[#DCE5EE] pt-3 space-y-2">
+                {(data.gates || []).slice(0, 5).map((g) => (
+                  <div key={g._id} className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[13px] text-[#243B5A]">{g.gateName}</span>
+                    <Badge status={g.status} />
+                  </div>
+                ))}
+                {!(data.gates || []).length && <p className="text-[12px] text-[#52647A]">No gates configured yet.</p>}
+              </div>
+              {isAdmin && (
+                <div className="mt-5 grid grid-cols-2 gap-2">
+                  <Link to="/app/gates" className="rounded-md border border-[#DCE5EE] bg-white px-3 py-2 text-center text-[12px] font-medium text-[#243B5A] hover:bg-[#F3F6F9] transition-colors">Manage Gates</Link>
+                  <Link to="/app/settings" className="rounded-md border border-[#DCE5EE] bg-white px-3 py-2 text-center text-[12px] font-medium text-[#243B5A] hover:bg-[#F3F6F9] transition-colors">Office Settings</Link>
+                </div>
+              )}
+            </Card>}
+          </div>
+        </>
+      )}
+      </div>
+      {data && <aside className="dashboard-right-column" aria-label="Live dashboard activity">
           <div className="dashboard-priority-grid">
           <section
             className={`dashboard-priority ${pendingCount > 0 ? 'is-action-needed' : 'is-clear'}`}
@@ -195,11 +358,11 @@ export function CompanyDashboard() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-[#5C3600]">
-                          {pendingCount === 1 ? '1 visitor request needs your approval' : `${pendingCount} visitor requests need your approval`}
+                          Pending approvals
                         </h2>
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E7B75B] bg-[#FDE9BD] px-2 py-0.5 text-[11px] font-semibold text-[#7A4A00]">
                           <span className="h-1.5 w-1.5 rounded-full bg-[#B45309]" aria-hidden="true" />
-                          Action needed
+                          Total {pendingCount}
                         </span>
                       </div>
                       <p className="mt-1 text-[13px] text-[#7A5A1E]">
@@ -273,10 +436,9 @@ export function CompanyDashboard() {
                     {pendingRemaining > 0 && (
                       <Link
                         to="/app/approvals"
-                        className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EED9A8] py-2.5 text-[12px] font-semibold text-[#7A4A00] hover:text-[#5C3600]"
+                        className="dashboard-more-button"
                       >
-                        <span>+{pendingRemaining} more {pendingRemaining === 1 ? 'request' : 'requests'} waiting</span>
-                        <span className="inline-flex items-center gap-1">Open approval queue <ArrowRight className="h-3.5 w-3.5" /></span>
+                        More ({pendingRemaining}) <ArrowRight className="h-3.5 w-3.5" />
                       </Link>
                     )}
                   </div>
@@ -289,7 +451,7 @@ export function CompanyDashboard() {
                     <CheckCircle2 className="h-4 w-4" strokeWidth={1.9} />
                   </span>
                   <div className="min-w-0">
-                    <h2 className="text-[15px] font-semibold text-[#243B5A]">Pending approvals</h2>
+                    <h2 className="text-[15px] font-semibold text-[#243B5A]">Pending approvals · Total {pendingCount}</h2>
                     <p className="text-[12px] text-[#52647A]">You&apos;re all caught up. New requests will appear here instantly.</p>
                   </div>
                 </div>
@@ -314,11 +476,11 @@ export function CompanyDashboard() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-[17px] font-semibold tracking-[-0.01em] text-[#243B5A]">
-                          {insideCount === 1 ? '1 visitor is currently inside' : `${insideCount} visitors are currently inside`}
+                          Currently inside
                         </h2>
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C5D9EA] bg-[#DCE7F1] px-2 py-0.5 text-[11px] font-semibold text-[#355B80]">
                           <span className="h-1.5 w-1.5 rounded-full bg-[#416B95]" aria-hidden="true" />
-                          Live now
+                          Total {insideCount}
                         </span>
                       </div>
                       <p className="mt-1 text-[13px] text-[#52647A]">
@@ -395,10 +557,9 @@ export function CompanyDashboard() {
                     {insideRemaining > 0 && (
                       <Link
                         to="/app/visitors?status=checked_in"
-                        className="flex flex-wrap items-center justify-between gap-2 border-t border-[#D6E4F0] py-2.5 text-[12px] font-semibold text-[#355B80] hover:text-[#243B5A]"
+                        className="dashboard-more-button"
                       >
-                        <span>+{insideRemaining} more {insideRemaining === 1 ? 'visitor' : 'visitors'} inside</span>
-                        <span className="inline-flex items-center gap-1">Open inside list <ArrowRight className="h-3.5 w-3.5" /></span>
+                        More ({insideRemaining}) <ArrowRight className="h-3.5 w-3.5" />
                       </Link>
                     )}
                   </div>
@@ -411,7 +572,7 @@ export function CompanyDashboard() {
                     <DoorOpen className="h-4 w-4" strokeWidth={1.9} />
                   </span>
                   <div className="min-w-0">
-                    <h2 className="text-[15px] font-semibold text-[#243B5A]">Currently inside</h2>
+                    <h2 className="text-[15px] font-semibold text-[#243B5A]">Currently inside · Total {insideCount}</h2>
                     <p className="text-[12px] text-[#52647A]">No visitors are inside right now.</p>
                   </div>
                 </div>
@@ -423,159 +584,8 @@ export function CompanyDashboard() {
           </section>
           </div>
 
-          <div className="dashboard-metrics grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-            <StatCard animated icon={Users} label={date ? 'Visitors on date' : 'Visitors across all dates'} value={data.visitorsToday} />
-            <StatCard animated icon={UserCheck} label="Approved visits" value={data.expectedVisitors} sub={date ? 'For selected date' : 'Across all dates'} />
-            <StatCard
-              animated
-              icon={Clock}
-              label="Currently inside"
-              value={data.currentlyInside}
-              sub={insideCount > 0 ? 'Live now — open list' : 'No one inside'}
-              className={`dashboard-inside-metric ${insideCount > 0 ? 'is-live' : ''}`}
-              to="/app/visitors?status=checked_in"
-              linkLabel={`Currently inside: ${insideCount}. Open inside visitors.`}
-            />
-            <StatCard
-              animated
-              icon={Hourglass}
-              label="Pending approvals"
-              value={data.pendingApprovals}
-              sub={pendingCount > 0 ? 'Action needed — open queue' : 'All clear'}
-              className={`dashboard-pending-metric ${pendingCount > 0 ? 'is-attention' : ''}`}
-              to="/app/approvals"
-              linkLabel={`Pending approvals: ${pendingCount}. Open approval queue.`}
-            />
-          </div>
-
-          <Card className="mt-4 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#DCE5EE]">
-              <div>
-                <h3 className="text-[15px] font-semibold text-[#243B5A] flex items-center gap-2">
-                  {date ? `Expected on ${fmtDate(date)}` : 'Expected today'}
-                  <span className="inline-flex items-center justify-center rounded-full bg-[#F3F6F9] border border-[#DCE5EE] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#243B5A]">
-                    {data.expectedTodayCount ?? data.expectedTodayList?.length ?? 0}
-                  </span>
-                </h3>
-                <p className="text-[12px] text-[#52647A]">Approved visitors scheduled to arrive {date ? 'on the selected date' : 'today'}.</p>
-              </div>
-              <Link to="/app/visitors?status=approved" className="text-[12px] font-medium text-[#416B95] hover:underline">
-                View all approved
-              </Link>
-            </div>
-            {data.expectedTodayList?.length ? (
-              <div className="mt-3 grid gap-3 md:grid-cols-2">
-                {data.expectedTodayList.map((inv) => {
-                  const hostId = inv.hostUserId?._id || inv.hostUserId;
-                  const canViewPass = isAdmin || (hostId && user?._id && String(hostId) === String(user._id)) || (isManager && inv.createdBy && String(inv.createdBy) === String(user._id));
-                  return (
-                    <div key={inv._id} className="flex items-center justify-between gap-3 rounded-lg border border-[#DCE5EE] bg-[#F3F6F9]/60 px-3.5 py-2.5">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-white text-[#243B5A] text-[11px] font-semibold">
-                          {(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-[13px] font-semibold text-[#243B5A] truncate">
-                            {inv.visitorId?.fullName}
-                            {inv.visitorId?.organization && <span className="font-normal text-[#52647A]"> · {inv.visitorId.organization}</span>}
-                          </p>
-                          <p className="text-[12px] text-[#52647A] truncate">
-                            {inv.expectedArrival || 'Anytime'} · Meets {inv.hostUserId?.fullName || '—'} · {inv.gateId?.gateName || 'Gate'}
-                          </p>
-                          <p className="text-[11px] font-mono text-[#52647A]">{inv.referenceId}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        {inv.invitationSource === 'walk_in' ? (
-                          <Badge status="approved">Walk-in approved</Badge>
-                        ) : canViewPass ? (
-                          <Button variant="secondary" className="!px-2.5 !py-1.5 !text-[12px]" onClick={() => viewExpectedPass(inv)}>
-                            <RefreshCw className="h-3.5 w-3.5" /> Pass
-                          </Button>
-                        ) : (
-                          <Badge status="approved" />
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="py-5 text-center text-[13px] text-[#52647A]">
-                No approved visitors expected {date ? 'on this date' : 'today'}.
-              </p>
-            )}
-          </Card>
-
-        </>
-      )}
-      <section className="dashboard-hub" aria-label="Workspace tools">
-        {companyDestinations(user, data?.pendingApprovals).map((group) => (
-          <div className="dashboard-hub-group" key={group.title}>
-            <h2>{group.title}</h2>
-            <div className="dashboard-hub-grid">
-              {group.items.map(({ to, icon: Icon, title, description, primary, count }) => (
-                <Link key={to} to={to} className={`dashboard-hub-card ${primary ? 'dashboard-hub-primary' : ''}`}>
-                  <span className="dashboard-hub-icon"><Icon size={20} strokeWidth={1.8} /></span>
-                  <span className="dashboard-hub-copy">
-                    <span className="dashboard-hub-title">{title}{count > 0 && <span className="dashboard-hub-count"><AnimatedNumber value={count} /></span>}</span>
-                    <span className="dashboard-hub-description">{description}</span>
-                  </span>
-                  <span className="dashboard-hub-arrow" aria-hidden="true">→</span>
-                </Link>
-              ))}
-            </div>
-          </div>
-        ))}
-      </section>
-      {data && (
-        <>
-          <div className={`dashboard-panels mt-6 grid gap-4 ${canManage ? 'lg:grid-cols-3' : ''}`}>
-            <Card className={`p-5 ${canManage ? 'lg:col-span-2' : ''}`}>
-              <div className="flex items-center justify-between pb-3 border-b border-[#DCE5EE]">
-                <h3 className="text-[14px] font-semibold text-[#243B5A]">Recent visitor activity</h3>
-                <Link to="/app/visitors" className="text-[12px] font-medium text-[#243B5A] hover:underline">View all</Link>
-              </div>
-              <div className="divide-y divide-[#DCE5EE]">
-                {data.recentActivity?.length ? data.recentActivity.map((inv) => (
-                  <div key={inv._id} className="flex flex-wrap items-center gap-3 py-3">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] text-[11px] font-medium">
-                      {(inv.visitorId?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}
-                    </span>
-                    <div className="flex-1 min-w-[160px]">
-                      <p className="dashboard-visitor-name text-[13px] font-medium text-[#243B5A]">{inv.visitorId?.fullName} <span className="font-normal text-[#52647A]">· meets {inv.hostUserId?.fullName}</span></p>
-                      <p className="text-[12px] text-[#52647A]"><span className="font-mono">{inv.referenceId}</span> · {inv.isMultiDay && inv.visitEndDate ? `${fmtDate(inv.visitDate)} – ${fmtDate(inv.visitEndDate)}` : `${fmtDate(inv.visitDate)} ${inv.expectedArrival}`} · {inv.locationId?.locationName} / {inv.gateId?.gateName}</p>
-                    </div>
-                    <Badge status={inv.approvalStatus} />
-                  </div>
-                )) : <p className="py-8 text-center text-[13px] text-[#52647A]">No visitor activity yet. Create your first invitation.</p>}
-              </div>
-            </Card>
-            {canManage && <Card className="p-5">
-              <h3 className="text-[14px] font-semibold text-[#243B5A] pb-3 border-b border-[#DCE5EE]">Office &amp; gates</h3>
-              <div className="mt-3 space-y-2.5 text-[13px]">
-                <p className="flex justify-between"><span className="text-[#52647A] flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5" />Office</span><b className="font-semibold text-[#243B5A] truncate max-w-[160px]">{data.locations?.[0]?.locationName || company?.companyName}</b></p>
-                <p className="flex justify-between"><span className="text-[#52647A] flex items-center gap-1.5"><DoorOpen className="h-3.5 w-3.5" />Active gates</span><b className="font-semibold tabular-nums text-[#243B5A]"><AnimatedNumber value={data.activeGates} /></b></p>
-              </div>
-              <div className="mt-4 border-t border-[#DCE5EE] pt-3 space-y-2">
-                {(data.gates || []).slice(0, 5).map((g) => (
-                  <div key={g._id} className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[13px] text-[#243B5A]">{g.gateName}</span>
-                    <Badge status={g.status} />
-                  </div>
-                ))}
-                {!(data.gates || []).length && <p className="text-[12px] text-[#52647A]">No gates configured yet.</p>}
-              </div>
-              {isAdmin && (
-                <div className="mt-5 grid grid-cols-2 gap-2">
-                  <Link to="/app/gates" className="rounded-md border border-[#DCE5EE] bg-white px-3 py-2 text-center text-[12px] font-medium text-[#243B5A] hover:bg-[#F3F6F9] transition-colors">Manage Gates</Link>
-                  <Link to="/app/settings" className="rounded-md border border-[#DCE5EE] bg-white px-3 py-2 text-center text-[12px] font-medium text-[#243B5A] hover:bg-[#F3F6F9] transition-colors">Office Settings</Link>
-                </div>
-              )}
-            </Card>}
-          </div>
-        </>
-      )}
+      </aside>}
+      </div>
       <ConfirmModal
         open={!!exitTarget}
         onClose={() => setExitTarget(null)}
@@ -657,7 +667,9 @@ export function VisitorsPage() {
   const canBulk = isCompanyAdmin || isHrOrManager(user?.role);
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
-  const [filters, setFilters] = useState({ search: '', status: '', date: '', gateId: '', department: '' });
+  const [filters, setFilters] = useState(() => ({
+    search: '', status: searchParams.get('status') || '', date: searchParams.get('date') || '', gateId: '', department: '',
+  }));
   const [gates, setGates] = useState([]);
   const [selected, setSelected] = useState(null);
   const [passToShow, setPassToShow] = useState(null);

@@ -49,6 +49,16 @@ export default function AboutPage() {
         </div>
       </section>
 
+      <section className="about-company">
+        <div className="home-width about-company-inner">
+          <div>
+            <p className="intro-label"><span></span> Our company</p>
+            <h2>Inoverse Technologies</h2>
+          </div>
+          <p>EntryMate is a product of Inoverse Technologies, designed to simplify visitor management for modern workplaces.</p>
+        </div>
+      </section>
+
       <section className="about-sectors">
         <div className="home-width about-sector-grid">
           <div>

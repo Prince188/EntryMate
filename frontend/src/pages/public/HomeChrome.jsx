@@ -9,7 +9,10 @@ import './public-theme.css';
 const links = [['Product', '/features'], ['Solutions', '/how-it-works'], ['Pricing', '/pricing'], ['About', '/about']];
 
 function Brand() {
-  return <BrandLogo className="home-brand" />;
+  return <div className="public-brand-stack">
+    <BrandLogo className="home-brand" />
+    <span className="public-brand-byline">by Inoverse Technologies</span>
+  </div>;
 }
 
 export function HomeHeader() {
@@ -45,7 +48,9 @@ export function HomeHeader() {
 
 export function HomeFooter() {
   return <footer className="home-footer"><div className="home-width">
-    <div className="footer-columns"><div className="footer-brand-block"><BrandLogo surface="dark" format="lockup" /><p>Visitor management and digital gate passes for modern workplaces.</p>
+    <div className="footer-columns"><div className="footer-brand-block"><BrandLogo surface="dark" format="lockup" />
+      <p className="footer-parent-brand">A product by <strong>Inoverse Technologies</strong></p>
+      <p>Visitor management and digital gate passes for modern workplaces.</p>
       <a className="footer-contact" href="mailto:support@entrymate.in"><Mail size={16} /> Contact support <ArrowUpRight size={14} /></a></div>
       <nav aria-label="Footer product"><h3>Product</h3><Link to="/features">Features</Link><Link to="/pricing">Pricing</Link></nav>
       <nav aria-label="Footer solutions"><h3>Solutions</h3><Link to="/how-it-works">How it works</Link></nav>

@@ -3,6 +3,14 @@
 .home-footer .home-brand { color: white; font-size: 25px; }
 .home-footer .home-brand > span { background: #416b95; }
 .footer-columns p { color: #c5d5e6; font-size: 15px; max-width: 320px; margin-top: 14px; }
+.footer-columns .footer-parent-brand {
+  margin-top: 10px;
+  color: #c5d5e6;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.footer-parent-brand strong { color: white; font-weight: 650; }
+.footer-brand-block > .footer-parent-brand + p { margin-top: 14px; line-height: 1.6; }
 .footer-columns h3 { font-size: 15px; color: white; font-weight: 650; margin-bottom: 13px; }
 .footer-columns nav a { display: block; color: #c5d5e6; font-size: 14px; margin-top: 8px; transition: color .2s ease; }
 .footer-columns nav a:hover, .footer-end a:hover { color: white; }
