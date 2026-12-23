@@ -1,6 +1,9 @@
 const { VisitorInvitation, VisitorLog } = require('../models/Visitor');
+const Company = require('../models/Company');
+const { Gate } = require('../models/LocationGate');
 const { isHrOrManager } = require('../models/User');
 const { ApiError, asyncHandler, startOfDay, endOfDay } = require('../utils/helpers');
+const { buildVisitorsWorkbook } = require('../services/reportExcelService');
 
 function dateRange(req) {
   const range = {};
@@ -88,6 +91,39 @@ const visitorsReport = asyncHandler(async (req, res) => {
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="entrymate-visitors.csv"');
     return res.send(csv);
+  }
+  if (req.query.export === 'xlsx') {
+    const [items, company, gateDoc] = await Promise.all([
+      VisitorInvitation.find(q).sort({ visitDate: -1 }).limit(5000)
+        .populate('visitorId').populate('hostUserId', 'fullName').populate('locationId', 'locationName').populate('gateId', 'gateName').lean(),
+      Company.findById(req.companyId).select('companyName').lean(),
+      req.query.gateId ? Gate.findOne({ _id: oid(req.query.gateId), companyId: oid(req.companyId) }).select('gateName').lean() : Promise.resolve(null),
+    ]);
+    const invIds = items.map((x) => x._id);
+    const logs = invIds.length
+      ? await VisitorLog.find({ companyId: oid(req.companyId), visitorInvitationId: { $in: invIds } }).sort({ checkInTime: -1 }).lean()
+      : [];
+    const logsByInvId = new Map();
+    for (const log of logs) {
+      const k = String(log.visitorInvitationId);
+      if (!logsByInvId.has(k)) logsByInvId.set(k, []);
+      logsByInvId.get(k).push(log);
+    }
+    const buf = await buildVisitorsWorkbook({
+      items,
+      logsByInvId,
+      company,
+      filterMeta: {
+        from: req.query.from || '',
+        to: req.query.to || '',
+        gateName: gateDoc?.gateName || '',
+        status: req.query.status || '',
+      },
+      isSupervisor,
+    });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="entrymate-visitors.xlsx"');
+    return res.send(Buffer.from(buf));
   }
   if (req.query.export === 'tsv') {
     // Excel-friendly TSV

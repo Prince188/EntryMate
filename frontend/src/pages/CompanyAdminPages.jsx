@@ -323,18 +323,20 @@ export function ReportsPage() {
   useEffect(() => { load(); }, [load]);
 
   const download = (kind) => {
-    const params = new URLSearchParams({ export: kind === 'excel' ? 'tsv' : 'csv' });
+    const isExcel = kind === 'excel';
+    const params = new URLSearchParams({ export: isExcel ? 'xlsx' : 'csv' });
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     if (gateFilter) params.set('gateId', gateFilter);
     if (statusFilter) params.set('status', statusFilter);
     client.get(`/reports/visitors?${params.toString()}`, { responseType: 'blob' })
       .then((res) => {
-        const url = URL.createObjectURL(new Blob([res.data]));
+        const mime = res.headers?.['content-type'] || (isExcel ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv');
+        const url = URL.createObjectURL(new Blob([res.data], { type: mime }));
         const a = document.createElement('a'); a.href = url;
-        a.download = kind === 'excel' ? 'entrymate-visitors.xls' : 'entrymate-visitors.csv';
+        a.download = isExcel ? 'entrymate-visitors.xlsx' : 'entrymate-visitors.csv';
         a.click(); URL.revokeObjectURL(url);
-        show(kind === 'excel' ? 'Excel export downloaded (opens in Excel/Sheets)' : 'CSV downloaded');
+        show(isExcel ? 'Excel report (.xlsx) downloaded' : 'CSV downloaded');
       })
       .catch(() => show('Export failed', 'error'));
   };

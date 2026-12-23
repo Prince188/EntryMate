@@ -870,6 +870,23 @@ async function main() {
   const mailAAfter = await Notification.findById(mailA._id).lean();
   check('failed notification retry succeeds and records lastRetryAt', r.status === 200 && mailAAfter?.deliveryStatus === 'logged' && !!mailAAfter?.lastRetryAt, JSON.stringify({ status: r.status, deliveryStatus: mailAAfter?.deliveryStatus, lastRetryAt: mailAAfter?.lastRetryAt }).slice(0, 220));
 
+  // 25. Styled Excel (.xlsx) visitor report export + supervisor column masking
+  const ExcelJS = require('exceljs');
+  const xlsxRes = await fetch(`${base}/reports/visitors?export=xlsx`, { headers: { Authorization: `Bearer ${AT}` } });
+  const xlsxBuf = Buffer.from(await xlsxRes.arrayBuffer());
+  const wbAdmin = new ExcelJS.Workbook();
+  await wbAdmin.xlsx.load(xlsxBuf);
+  const logHeadersAdmin = wbAdmin.getWorksheet('Visitor Log')?.getRow(4).values || [];
+  check('admin Excel (.xlsx) report exports valid styled workbook with Summary & Visitor Log sheets', xlsxRes.status === 200 && (xlsxRes.headers.get('content-type') || '').includes('spreadsheetml.sheet') && (xlsxRes.headers.get('content-disposition') || '').includes('entrymate-visitors.xlsx') && xlsxBuf.slice(0, 2).toString() === 'PK' && !!wbAdmin.getWorksheet('Summary') && !!wbAdmin.getWorksheet('Visitor Log') && logHeadersAdmin.includes('Reference ID') && logHeadersAdmin.includes('Purpose'), JSON.stringify({ status: xlsxRes.status, sheets: wbAdmin.worksheets.map((s) => s.name), headers: logHeadersAdmin }).slice(0, 320));
+
+  const supXlsxRes = await fetch(`${base}/reports/visitors?export=xlsx`, { headers: { Authorization: `Bearer ${SVT}` } });
+  const supXlsxBuf = Buffer.from(await supXlsxRes.arrayBuffer());
+  const wbSup = new ExcelJS.Workbook();
+  await wbSup.xlsx.load(supXlsxBuf);
+  const supHeaders = wbSup.getWorksheet('Visitor Log')?.getRow(4).values || [];
+  const supSummaryText = JSON.stringify(wbSup.getWorksheet('Summary')?.getSheetValues() || []);
+  check('supervisor Excel (.xlsx) report omits confidential Email/Organization/Purpose columns', supXlsxRes.status === 200 && !supHeaders.includes('Email') && !supHeaders.includes('Organization') && !supHeaders.includes('Purpose') && !supSummaryText.includes('Breakdown by Department'), JSON.stringify({ status: supXlsxRes.status, headers: supHeaders }).slice(0, 260));
+
   closeRealtime();
   console.log(`\n==== ${passed} passed, ${failed} failed ====`);
   server.close();
