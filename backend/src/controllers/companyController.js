@@ -89,10 +89,20 @@ const companyDashboard = asyncHandler(async (req, res) => {
     if (isHrOrManager(req.user.role)) base.$or = [{ hostUserId: req.user._id }, { createdBy: req.user._id }];
     else base.hostUserId = req.user._id;
   }
-  const dateMatch = req.query.date
-    ? { visitDate: { $gte: startOfDay(new Date(req.query.date)), $lte: endOfDay(new Date(req.query.date)) } }
-    : {};
-  const match = { ...base, ...dateMatch };
+  const targetStart = req.query.date ? startOfDay(new Date(req.query.date)) : startOfDay();
+  const targetEnd = req.query.date ? endOfDay(new Date(req.query.date)) : endOfDay();
+  const overlapsTargetDay = {
+    visitDate: { $lte: targetEnd },
+    $or: [
+      { visitEndDate: { $gte: targetStart } },
+      { visitEndDate: null, visitDate: { $gte: targetStart } },
+      { visitEndDate: { $exists: false }, visitDate: { $gte: targetStart } },
+    ],
+  };
+  // Preserve role-scoping $or (HR/manager) while adding overlap conditions via $and.
+  const baseOr = base.$or ? [{ $or: base.$or }] : [];
+  const match = { ...base, ...(req.query.date ? { $and: [...baseOr, overlapsTargetDay] } : {}) };
+  if (req.query.date) delete match.$or;
   if (req.query.locationId) match.locationId = req.query.locationId;
   if (req.query.gateId) match.gateId = req.query.gateId;
   if (req.query.status) match.approvalStatus = req.query.status;
@@ -106,14 +116,15 @@ const companyDashboard = asyncHandler(async (req, res) => {
         visitorInvitationId: { $in: await VisitorInvitation.find(base).distinct('_id') },
       };
 
-  const expectedRange = req.query.date
-    ? { $gte: startOfDay(new Date(req.query.date)), $lte: endOfDay(new Date(req.query.date)) }
-    : { $gte: startOfDay(), $lte: endOfDay() };
-  const expectedTodayMatch = { ...base, approvalStatus: 'approved', visitDate: expectedRange };
+  const expectedTodayMatch = { ...base, approvalStatus: 'approved', $and: [...baseOr, overlapsTargetDay] };
+  delete expectedTodayMatch.$or;
   if (req.query.locationId) expectedTodayMatch.locationId = req.query.locationId;
   if (req.query.gateId) expectedTodayMatch.gateId = req.query.gateId;
   if (isAdminWide && req.query.department) expectedTodayMatch.department = req.query.department;
-  const expectedMatch = req.query.date ? match : { ...match, visitDate: { $gte: startOfDay() } };
+  const expectedMatch = req.query.date
+    ? { ...match, $and: [...(match.$and || []), overlapsTargetDay] }
+    : { ...base, $and: [...baseOr, { visitDate: { $gte: startOfDay() } }] };
+  delete expectedMatch.$or;
 
   const [
     todayTotal, expected, inside, insideLogs, checkedOut, pending,
@@ -131,11 +142,11 @@ const companyDashboard = asyncHandler(async (req, res) => {
       .populate('locationId', 'locationName')
       .populate({
         path: 'visitorInvitationId',
-        select: 'referenceId hostUserId purpose expectedArrival expectedDeparture visitDate accompanyingCount',
+        select: 'referenceId hostUserId purpose expectedArrival expectedDeparture visitDate visitEndDate isMultiDay accompanyingCount',
         populate: { path: 'hostUserId', select: 'fullName department' },
       })
       .lean(),
-    VisitorInvitation.countDocuments({ ...base, ...dateMatch, approvalStatus: 'checked_out' }),
+    VisitorInvitation.countDocuments({ ...match, approvalStatus: 'checked_out' }),
     VisitorInvitation.countDocuments({ ...base, approvalStatus: 'pending_approval' }),
     VisitorInvitation.find({ ...base, approvalStatus: 'pending_approval' })
       .sort({ createdAt: -1 })
@@ -562,11 +573,38 @@ const companyAuditLogs = asyncHandler(async (req, res) => {
   sendList(res, logs, { page, limit, total, totalPages });
 });
 
+const listNotifications = asyncHandler(async (req, res) => {
+  const q = { companyId: req.companyId, channel: 'email' };
+  if (req.query.deliveryStatus) {
+    const status = z.enum(['sent', 'failed', 'logged', 'pending']).parse(req.query.deliveryStatus);
+    q.deliveryStatus = status;
+  }
+  const total = await require('../models/AuditNotification').Notification.countDocuments(q);
+  const { page, limit, skip, totalPages } = paginate(req, total);
+  const items = await require('../models/AuditNotification').Notification.find(q)
+    .select('recipient notificationType subject referenceId deliveryStatus retryCount error sentAt lastRetryAt createdAt updatedAt')
+    .sort({ createdAt: -1 }).skip(skip).limit(limit).lean();
+  sendList(res, items, { page, limit, total, totalPages });
+});
+
+const retryNotificationById = asyncHandler(async (req, res) => {
+  const { Notification } = require('../models/AuditNotification');
+  const { retryNotification } = require('../services/notificationService');
+  const record = await Notification.findOne({ _id: req.params.id, companyId: req.companyId });
+  if (!record) throw new ApiError(404, 'Notification not found');
+  if (!['failed', 'logged'].includes(record.deliveryStatus)) {
+    throw new ApiError(400, 'Only failed or logged notifications can be retried');
+  }
+  const updated = await retryNotification(record._id, req.companyId);
+  await audit(req, 'notification.retried', 'Notification', record._id, { previousStatus: record.deliveryStatus, deliveryStatus: updated?.deliveryStatus });
+  res.json({ success: true, data: updated });
+});
+
 module.exports = {
   getMyCompany, updateMyCompany, companyDashboard, getCompanyOffice,
   createLocation, listLocations, getLocation, updateLocation, activateLocation, deactivateLocation,
   createGate, listGates, getGate, updateGate, setGateStatus,
   createUser, listUsers, getUser, updateUser, setUserStatus,
-  mySubscription, changePlan, companyAuditLogs,
+  mySubscription, changePlan, companyAuditLogs, listNotifications, retryNotificationById,
   findOwnLocation, findOwnGate,
 };

@@ -1,20 +1,25 @@
 const { VisitorInvitation, GatePass } = require('../models/Visitor');
-const { startOfDay } = require('../utils/helpers');
+const { startOfDay, endOfDay } = require('../utils/helpers');
 
 /**
  * Idempotently expire past-dated invitations that were still pending or
  * approved, and expire their active gate passes so they can no longer be used.
+ * For multi-day visits, use visitEndDate (fallback visitDate) as the effective end.
  */
 async function expirePastVisits(companyId) {
+  const now = startOfDay();
   const query = {
     companyId,
     approvalStatus: { $in: ['pending_approval', 'approved'] },
-    visitDate: { $lt: startOfDay() },
+    $or: [
+      { visitEndDate: { $ne: null, $lt: now } },
+      { $and: [{ $or: [{ visitEndDate: null }, { visitEndDate: { $exists: false } }] }, { visitDate: { $lt: now } }] },
+    ],
   };
   const staleIds = await VisitorInvitation.find(query).distinct('_id');
   if (!staleIds.length) return { expiredInvitations: 0, expiredPasses: 0 };
 
-  const invResult = await VisitorInvitation.updateMany(query, {
+  const invResult = await VisitorInvitation.updateMany({ _id: { $in: staleIds } }, {
     $set: { approvalStatus: 'expired' },
   });
   const passResult = await GatePass.updateMany(
@@ -25,6 +30,16 @@ async function expirePastVisits(companyId) {
     expiredInvitations: invResult.modifiedCount || 0,
     expiredPasses: passResult.modifiedCount || 0,
   };
+}
+
+function visitWindow(inv, fallbackDate = new Date()) {
+  const start = startOfDay(inv?.visitDate || fallbackDate);
+  const end = endOfDay(inv?.visitEndDate || inv?.visitDate || fallbackDate);
+  return { start, end };
+}
+
+function isMultiDayInvitation(inv) {
+  return Boolean(inv?.isMultiDay || (inv?.visitEndDate && endOfDay(inv.visitEndDate) > endOfDay(inv.visitDate)));
 }
 
 /**
@@ -61,4 +76,4 @@ function isOverstayLog(log, invitation, now = new Date()) {
   return departureAt.getTime() < now.getTime();
 }
 
-module.exports = { expirePastVisits, parseTimeMinutes, isOverstayLog };
+module.exports = { expirePastVisits, parseTimeMinutes, isOverstayLog, visitWindow, isMultiDayInvitation };

@@ -12,8 +12,10 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-function buildGatePassHtml({ visitor, invitation, company, location, gate, host, otp, otpMinutes, qrDataUrl }) {
+function buildGatePassHtml({ visitor, invitation, company, location, gate, host, otp, otpMinutes, qrDataUrl, isMultiDay }) {
   const visitDate = new Date(invitation.visitDate).toDateString();
+  const visitEndDate = invitation.visitEndDate ? new Date(invitation.visitEndDate).toDateString() : '';
+  const visitLabel = isMultiDay && visitEndDate ? `${visitDate} – ${visitEndDate}` : visitDate;
   const arrival = invitation.expectedArrival || '';
   const rows = [
     ['Reference', invitation.referenceId],
@@ -21,7 +23,7 @@ function buildGatePassHtml({ visitor, invitation, company, location, gate, host,
     ['Location', location?.locationName || ''],
     ['Gate', gate?.gateName || ''],
     ['Person to meet', host?.fullName || ''],
-    ['Visit date', `${visitDate}${arrival ? ` (${arrival})` : ''}`],
+    ['Visit date', `${visitLabel}${arrival ? ` (${arrival})` : ''}`],
   ];
   return `<!DOCTYPE html>
 <html>
@@ -45,7 +47,7 @@ function buildGatePassHtml({ visitor, invitation, company, location, gate, host,
           ${rows.map(([label, value]) => `<tr><td style="padding:7px 0;color:#5a6b7e;width:40%;border-bottom:1px solid #eef2f6;">${escapeHtml(label)}</td><td style="padding:7px 0;font-weight:600;border-bottom:1px solid #eef2f6;">${escapeHtml(value)}</td></tr>`).join('')}
         </table>
         ${qrDataUrl ? `<p style="margin:18px 0 0;font-size:12px;line-height:1.5;color:#5a6b7e;">If the QR image does not display in your email client, you can also open this QR code: <a href="${qrDataUrl}" style="color:#243b5a;">view QR</a>.</p>` : ''}
-        <p style="margin:18px 0 0;font-size:12px;color:#5a6b7e;line-height:1.5;">Please do not share your OTP or QR code with anyone. This pass can be used only once on the visit date.</p>
+        <p style="margin:18px 0 0;font-size:12px;color:#5a6b7e;line-height:1.5;">Please do not share your OTP or QR code with anyone. ${isMultiDay ? 'This pass is valid for the approved date range shown above.' : 'This pass can be used only once on the visit date.'}</p>
       </div>
       <div style="padding:14px 24px;background:#f8fafc;color:#5a6b7e;font-size:12px;">— EntryMate</div>
     </div>
@@ -61,12 +63,18 @@ function buildGatePassHtml({ visitor, invitation, company, location, gate, host,
 async function issueGatePass({ companyId, invitation, visitor, company, location, gate, host }) {
   const otp = generateOtp();
   const qrToken = randomToken(32);
-  const validFrom = new Date(Date.now() - 60 * 60 * 1000); // tolerate clock skew, valid from 1h ago in this tz-agnostic model
+  const validFrom = new Date(Date.now() - 60 * 60 * 1000); // tolerate clock skew
   const visitDayEnd = new Date(invitation.visitDate);
   visitDayEnd.setHours(23, 59, 59, 999);
+  const visitRangeEnd = new Date(invitation.visitEndDate || invitation.visitDate);
+  visitRangeEnd.setHours(23, 59, 59, 999);
   const validityHours = company?.settings?.passValidityHours || parseInt(process.env.PASS_VALIDITY_HOURS || '12', 10);
-  const validUntil = new Date(Math.min(new Date(Date.now() + validityHours * 3600 * 1000), visitDayEnd.getTime() + 24 * 3600 * 1000));
+  const isMultiDay = Boolean(invitation.isMultiDay || (invitation.visitEndDate && visitRangeEnd.getTime() > visitDayEnd.getTime()));
+  const validUntil = isMultiDay
+    ? visitRangeEnd
+    : new Date(Math.min(new Date(Date.now() + validityHours * 3600 * 1000).getTime(), visitDayEnd.getTime() + 24 * 3600 * 1000));
   const otpMinutes = company?.settings?.otpExpiryMinutes || parseInt(process.env.OTP_EXPIRY_MINUTES || '30', 10);
+  const otpExpiresAt = isMultiDay ? validUntil : new Date(Date.now() + otpMinutes * 60 * 1000);
 
   const pass = await GatePass.findOneAndUpdate(
     { visitorInvitationId: invitation._id },
@@ -75,11 +83,18 @@ async function issueGatePass({ companyId, invitation, visitor, company, location
       branchId: invitation.branchId || invitation.locationId || location?._id || null,
       visitorInvitationId: invitation._id,
       otpHash: hashWithPepper(otp), qrTokenHash: hashWithPepper(qrToken),
-      validFrom, validUntil, otpExpiresAt: new Date(Date.now() + otpMinutes * 60 * 1000),
+      validFrom, validUntil, otpExpiresAt,
       status: 'active', usedAt: null, usedVia: null, failedAttempts: 0,
     },
     { upsert: true, new: true }
   );
+
+  const visitLabel = isMultiDay
+    ? `${new Date(invitation.visitDate).toDateString()} – ${visitRangeEnd.toDateString()}`
+    : `${new Date(invitation.visitDate).toDateString()} (${invitation.expectedArrival || ''})`;
+  const otpLabel = isMultiDay
+    ? `Your one-time OTP: ${otp}  (valid for the full approved date range — show it to the security guard at the gate)`
+    : `Your one-time OTP: ${otp}  (valid ${otpMinutes} minutes — show it to the security guard at the gate)`;
 
   const body = [
     `Hello ${visitor.fullName},`,
@@ -88,9 +103,9 @@ async function issueGatePass({ companyId, invitation, visitor, company, location
     `Reference: ${invitation.referenceId}`,
     `Location: ${location?.locationName || ''} | Gate: ${gate?.gateName || ''}`,
     `Person to meet: ${host?.fullName || ''}`,
-    `Visit date: ${new Date(invitation.visitDate).toDateString()} (${invitation.expectedArrival || ''})`,
+    `Visit date: ${visitLabel}`,
     ``,
-    `Your one-time OTP: ${otp}  (valid ${otpMinutes} minutes — show it to the security guard at the gate)`,
+    otpLabel,
     `You can also use the QR code on your digital pass sent along with this email / shown by your host.`,
     `Please do not share your OTP or QR code with anyone.`,
     ``,
@@ -109,7 +124,7 @@ async function issueGatePass({ companyId, invitation, visitor, company, location
         content_id: 'gatepass-qr',
       }];
       const qrDataUrl = `data:image/png;base64,${qrBuffer.toString('base64')}`;
-      html = buildGatePassHtml({ visitor, invitation, company, location, gate, host, otp, otpMinutes, qrDataUrl });
+      html = buildGatePassHtml({ visitor, invitation, company, location, gate, host, otp, otpMinutes, qrDataUrl, isMultiDay });
     } catch (e) {
       console.error('[EntryMate] Failed to generate gate pass QR image:', e.message);
     }

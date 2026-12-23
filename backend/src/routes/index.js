@@ -91,6 +91,8 @@ router.get('/companies/renewal-requests', ...companyAdmin, renewals.myRequests);
 router.post('/companies/renewal-requests', ...companyAdmin, renewals.requestRenewal);
 router.post('/companies/subscription/change-plan', ...companyAdmin, company.changePlan);
 router.get('/companies/audit-logs', ...companyAdmin, company.companyAuditLogs);
+router.get('/companies/notifications', ...companyAdmin, company.listNotifications);
+router.post('/companies/notifications/:id/retry', ...companyAdmin, company.retryNotificationById);
 
 // ---------- Billing / Cashfree payments ----------
 router.get('/billing/quote', ...companyAdmin, billing.quoteCheckout);
@@ -123,6 +125,7 @@ router.patch('/users/:id/status', ...companyAdmin, company.setUserStatus);
 
 // ---------- Visitors / invitations / links / approvals ----------
 router.post('/visitors/invitations', ...staff, visitor.createInvitation);
+router.post('/visitors/bulk-import', ...adminHr, visitor.bulkImportInvitations);
 router.get('/visitors', ...staff, visitor.listVisitors);
 router.get('/visitors/:id', ...staff, visitor.getVisitor);
 router.patch('/visitors/:id/cancel', ...staff, visitor.cancelInvitation);
@@ -153,6 +156,7 @@ router.post('/gate/check-in', ...guardOrSupervisor, gate.checkIn);
 router.post('/gate/check-out', ...guardOrSupervisor, gate.checkOut);
 router.post('/gate/manual-check-out/:id', ...companyAdmin, gate.manualCheckOut);
 router.post('/gate/clear-stale', requireAuth, requireCompany, requireRole('company_admin', 'security_supervisor'), gate.clearStale);
+router.post('/gate/scan-checkout', ...guardOrSupervisor, gate.scanCheckout);
 router.get('/gate/current-visitors', ...guardOrSupervisor, gate.currentVisitors);
 router.get('/gate/expected', ...guardOrSupervisor, gate.expectedVisitors);
 router.get('/gate/history', ...guardOrSupervisor, gate.gateHistory);

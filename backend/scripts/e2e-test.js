@@ -118,19 +118,30 @@ async function main() {
   r = await call('GET', '/admin/dashboard', { token: ST });
   check('super admin dashboard', r.status === 200 && r.json.data.totalCompanies >= 1 && r.json.data.monthlyRecurringRevenue === 1999);
 
-  // 5. HR creates + auto-approves invitation -> OTP/QR issued
+  // 5. HR creates invitation (always auto-approved without needing approveImmediately) -> OTP/QR issued
   const todayStr = new Date().toISOString().slice(0, 10);
   r = await call('POST', '/visitors/invitations', {
     token: HT,
     body: {
       visitorName: 'Test Visitor One', visitorPhone: '+91 90000 11111', visitorEmail: 'test1@example.com',
       visitorOrganization: 'Acme', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id,
-      purpose: 'E2E gate test', visitDate: todayStr, expectedArrival: '10:00 AM', approveImmediately: true,
+      purpose: 'E2E gate test', visitDate: todayStr, expectedArrival: '10:00 AM',
     },
   });
-  check('HR invitation auto-approved', r.status === 201 && r.json.data.invitation.approvalStatus === 'approved', JSON.stringify(r.json).slice(0, 300));
+  check('HR invitation auto-approved without flag', r.status === 201 && r.json.data.invitation.approvalStatus === 'approved', JSON.stringify(r.json).slice(0, 300));
   const inv1 = r.json.data.invitation; const otp1 = r.json.data.gatePass?.otp; const qr1 = r.json.data.gatePass?.qrToken;
   check('OTP + QR issued on approval', /^\d{6}$/.test(otp1 || '') && (qr1 || '').length >= 32);
+
+  // Admin invitation is also always auto-approved even if approveImmediately is omitted/false
+  r = await call('POST', '/visitors/invitations', {
+    token: AT,
+    body: {
+      visitorName: 'Admin Auto Guest', visitorPhone: '+91 90000 11199', visitorEmail: 'adminauto@example.com',
+      hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id,
+      purpose: 'Admin auto-approve check', visitDate: todayStr, approveImmediately: false,
+    },
+  });
+  check('Company Admin invitation always auto-approved', r.status === 201 && r.json.data.invitation.approvalStatus === 'approved' && /^\d{6}$/.test(r.json.data.gatePass?.otp || ''), JSON.stringify(r.json).slice(0, 260));
 
   // 6. WRONG gate rejected (visitorGate pass presented at Main Gate by guard1 who is assigned to both)
   r = await call('POST', '/gate/verify-otp', { token: GT, body: { otp: otp1, gateId: mainGate._id } });
@@ -756,8 +767,110 @@ async function main() {
   sockHost.disconnect();
   sockGuard.disconnect();
   sockTenantA.disconnect();
-  closeRealtime();
 
+  // 21. Feature 1: multi-day passes (permissions, validity, multi-day check-in/out lifecycle)
+  const endDate = new Date(Date.now() + 4 * 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const endDateEnd = new Date(endDate); endDateEnd.setHours(23, 59, 59, 999);
+  r = await call('POST', '/visitors/invitations', {
+    token: ET,
+    body: { visitorName: 'Employee MultiDay Blocked', visitorPhone: '+91 90000 88801', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: todayStr, visitEndDate: endDate, purpose: 'Multi-day block test' },
+  });
+  check('employee cannot create multi-day pass (403 FORBIDDEN)', r.status === 403 && r.json.code === 'FORBIDDEN', JSON.stringify(r.json).slice(0, 180));
+
+  r = await call('POST', '/visitors/invitations', {
+    token: AT,
+    body: { visitorName: 'MultiDay Guest', visitorPhone: '+91 90000 88802', visitorEmail: 'multiday@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: todayStr, visitEndDate: endDate, expectedArrival: '10:00', expectedDeparture: '17:00', approveImmediately: true, purpose: 'Multi-day test' },
+  });
+  const mdInvId = r.json.data?.invitation?._id;
+  const mdOtp = r.json.data?.gatePass?.otp;
+  const mdQr = r.json.data?.gatePass?.qrToken;
+  const mdPass = await GatePass.findOne({ visitorInvitationId: mdInvId }).lean();
+  const mdValidCoversEnd = mdPass?.validUntil && new Date(mdPass.validUntil).getTime() >= endDateEnd.getTime() - 1000;
+  const mdOtpCoversEnd = mdPass?.otpExpiresAt && new Date(mdPass.otpExpiresAt).getTime() >= endDateEnd.getTime() - 1000;
+  check('admin creates 5-day pass with validUntil & otpExpiresAt covering end date', r.status === 201 && r.json.data?.invitation?.isMultiDay === true && r.json.data?.invitation?.approvalStatus === 'approved' && mdValidCoversEnd && mdOtpCoversEnd, JSON.stringify({ status: r.status, inv: r.json.data?.invitation, pass: mdPass && { status: mdPass.status, validUntil: mdPass.validUntil, otpExpiresAt: mdPass.otpExpiresAt } }).slice(0, 400));
+
+  let vr = await call('POST', '/gate/verify-otp', { token: SVT, body: { otp: mdOtp, gateId: visitorGate._id } });
+  const otpEndStr = vr.json.data?.visitEndDate ? new Date(vr.json.data.visitEndDate).toISOString().slice(0, 10) : '';
+  check('multi-day OTP verifies and returns isMultiDay + visitEndDate', vr.status === 200 && vr.json.data?.verified === true && vr.json.data?.isMultiDay === true && otpEndStr === endDate, JSON.stringify({ status: vr.status, isMultiDay: vr.json.data?.isMultiDay, visitEndDate: vr.json.data?.visitEndDate }).slice(0, 220));
+  vr = await call('POST', '/gate/verify-qr', { token: SVT, body: { qrToken: mdQr, gateId: visitorGate._id } });
+  const qrEndStr = vr.json.data?.visitEndDate ? new Date(vr.json.data.visitEndDate).toISOString().slice(0, 10) : '';
+  check('multi-day QR verify returns isMultiDay + visitEndDate', vr.status === 200 && vr.json.data?.verified === true && vr.json.data?.isMultiDay === true && qrEndStr === endDate, JSON.stringify({ status: vr.status, isMultiDay: vr.json.data?.isMultiDay, visitEndDate: vr.json.data?.visitEndDate }).slice(0, 220));
+  r = await call('POST', '/gate/check-in', { token: GT, body: { invitationId: mdInvId, gateId: visitorGate._id, via: 'otp' } });
+  const mdPassAfterIn = await GatePass.findOne({ visitorInvitationId: mdInvId }).lean();
+  check('multi-day day 1 check-in keeps pass active', r.status === 200 && r.json.data?.invitation?.approvalStatus === 'checked_in' && mdPassAfterIn?.status === 'active', JSON.stringify({ status: r.status, pass: mdPassAfterIn?.status }).slice(0, 200));
+  r = await call('POST', '/gate/check-out', { token: GT, body: { invitationId: mdInvId, gateId: visitorGate._id } });
+  const mdPassAfterOut = await GatePass.findOne({ visitorInvitationId: mdInvId }).lean();
+  const mdLogsAfterDay1 = await VisitorLog.find({ visitorInvitationId: mdInvId }).sort({ checkInTime: -1 }).lean();
+  check('multi-day day 1 checkout resets invitation to approved, logs checked_out, keeps pass active', r.status === 200 && r.json.data?.invitation?.approvalStatus === 'approved' && mdPassAfterOut?.status === 'active' && mdLogsAfterDay1.length === 1 && mdLogsAfterDay1[0].status === 'checked_out', JSON.stringify({ status: r.status, inv: r.json.data?.invitation?.approvalStatus, pass: mdPassAfterOut?.status, logs: mdLogsAfterDay1.map((x) => x.status) }).slice(0, 260));
+  r = await call('POST', '/gate/check-in', { token: GT, body: { invitationId: mdInvId, gateId: visitorGate._id, via: 'otp' } });
+  const mdLogsDay2 = await VisitorLog.find({ visitorInvitationId: mdInvId }).lean();
+  check('multi-day day 2 check-in creates second log without duplicate-key error', r.status === 200 && r.json.data?.invitation?.approvalStatus === 'checked_in' && mdLogsDay2.length === 2 && mdLogsDay2.filter((x) => x.status === 'inside').length === 1, JSON.stringify({ status: r.status, logs: mdLogsDay2.length, msg: r.json.message }).slice(0, 260));
+
+  // Previous-day rejected walk-ins must not keep appearing in guard expected/dashboard lists
+  const oldRejWalk = await call('POST', '/gate/walk-in', {
+    token: GT,
+    body: { visitorName: 'Old Rejected Walk Guest', visitorPhone: '+91 90000 88831', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, purpose: 'Old rejection test' },
+  });
+  const oldRejId = oldRejWalk.json.data?.invitation?._id;
+  await call('POST', `/approvals/${oldRejId}/reject`, { token: ET, body: { reason: 'Past day rejection' } });
+  await VisitorInvitation.updateOne({ _id: oldRejId }, { $set: { visitDate: new Date(Date.now() - 24 * 3600 * 1000), visitEndDate: null } });
+  const expOld = await call('GET', `/gate/expected?gateId=${visitorGate._id}`, { token: GT });
+  const dashOld = await call('GET', `/gate/dashboard?gateId=${visitorGate._id}`, { token: GT });
+  const oldInExpected = (expOld.json.data || []).some((x) => String(x._id) === String(oldRejId));
+  const oldInDashExpected = (dashOld.json.data?.expectedToday || []).some((x) => String(x._id) === String(oldRejId));
+  check('previous-day rejected walk-in hidden from guard expected & dashboard lists', expOld.status === 200 && dashOld.status === 200 && !oldInExpected && !oldInDashExpected, JSON.stringify({ inExpected: oldInExpected, inDashboard: oldInDashExpected }).slice(0, 200));
+
+  // 22. Feature 1: bulk CSV import permissions + mixed rows
+  const bulkRows = [
+    { visitorName: 'Bulk Guest One', visitorPhone: '+91 90000 88811', visitorEmail: 'bulk1@example.com', visitDate: todayStr, hostEmail: 'rohan@abctech.in', gateId: visitorGate._id, purpose: 'Bulk test 1' },
+    { visitorName: 'Bulk Guest Two', visitorPhone: '+91 90000 88812', visitorEmail: 'bulk2@example.com', visitDate: todayStr, visitEndDate: endDate, hostUserId: rohan._id, gateId: visitorGate._id, purpose: 'Bulk multi-day' },
+    { visitorName: 'Bulk Bad Host', visitorPhone: '+91 90000 88813', visitDate: todayStr, hostEmail: 'nobody@abctech.in', gateId: visitorGate._id },
+  ];
+  r = await call('POST', '/visitors/bulk-import', { token: ET, body: { rows: bulkRows.slice(0, 1), gateId: visitorGate._id, approveImmediately: false } });
+  check('employee blocked from bulk CSV import (403)', r.status === 403, JSON.stringify(r.json).slice(0, 180));
+  r = await call('POST', '/visitors/bulk-import', { token: HT, body: { rows: bulkRows, gateId: visitorGate._id, locationId: surat._id, approveImmediately: false } });
+  check('HR bulk import mixed rows returns exact counts and row errors', r.status === 201 && r.json.data?.createdCount === 2 && r.json.data?.failedCount === 1 && r.json.data?.created?.length === 2 && r.json.data?.errors?.length === 1 && r.json.data.errors[0].row === 4 && /host not found/i.test(r.json.data.errors[0].message), JSON.stringify(r.json).slice(0, 420));
+
+  // 23. Feature 2: scan-to-exit by referenceId and qrToken, reject non-inside
+  r = await call('POST', '/visitors/invitations', {
+    token: AT,
+    body: { visitorName: 'Scan Out Ref Guest', visitorPhone: '+91 90000 88821', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: todayStr, approveImmediately: true, purpose: 'Scan out ref' },
+  });
+  const scanInv1 = r.json.data?.invitation;
+  await call('POST', '/gate/check-in', { token: GT, body: { invitationId: scanInv1._id, gateId: visitorGate._id, via: 'otp' } });
+  r = await call('POST', '/gate/scan-checkout', { token: GT, body: { code: String(scanInv1.referenceId).toLowerCase(), gateId: visitorGate._id } });
+  const { AuditLog } = require('../src/models/AuditNotification');
+  const scanAudit = await AuditLog.findOne({ action: 'gate.check_out', 'metadata.via': 'scan_checkout', 'metadata.referenceId': scanInv1.referenceId }).lean();
+  check('scan-checkout by referenceId checks out inside visitor and audits via scan_checkout', r.status === 200 && r.json.data?.invitation?.approvalStatus === 'checked_out' && r.json.data?.log?.status === 'checked_out' && !!scanAudit, JSON.stringify({ status: r.status, inv: r.json.data?.invitation?.approvalStatus, audit: scanAudit?.metadata }).slice(0, 280));
+  r = await call('POST', '/gate/scan-checkout', { token: GT, body: { code: scanInv1.referenceId, gateId: visitorGate._id } });
+  check('scan-checkout rejects non-inside visitor (400)', r.status === 400, JSON.stringify(r.json).slice(0, 180));
+
+  r = await call('POST', '/visitors/invitations', {
+    token: AT,
+    body: { visitorName: 'Scan Out QR Guest', visitorPhone: '+91 90000 88822', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: todayStr, approveImmediately: true, purpose: 'Scan out qr' },
+  });
+  const scanInv2 = r.json.data?.invitation;
+  const scanQr2 = r.json.data?.gatePass?.qrToken;
+  await call('POST', '/gate/check-in', { token: GT, body: { invitationId: scanInv2._id, gateId: visitorGate._id, via: 'otp' } });
+  r = await call('POST', '/gate/scan-checkout', { token: GT, body: { code: scanQr2, gateId: visitorGate._id } });
+  check('scan-checkout by qrToken checks out inside visitor', r.status === 200 && r.json.data?.invitation?.approvalStatus === 'checked_out' && r.json.data?.log?.status === 'checked_out', JSON.stringify(r.json).slice(0, 240));
+
+  // 24. Feature 3: notification delivery log scoping + retry of failed email
+  const { Notification } = require('../src/models/AuditNotification');
+  const abcCompanyId = adminL.user.companyId;
+  const bCompanyId = ownerBL.user.companyId;
+  const mailA = await Notification.create({ companyId: abcCompanyId, recipient: 'failed-a@example.com', channel: 'email', notificationType: 'visitor_pass', subject: 'Retry Me A', body: 'Body A', html: '<p>Body A</p>', deliveryStatus: 'failed', retryCount: 2, error: 'Test failure' });
+  const mailB = await Notification.create({ companyId: bCompanyId, recipient: 'failed-b@example.com', channel: 'email', notificationType: 'visitor_pass', subject: 'Retry Me B', body: 'Body B', html: '<p>Body B</p>', deliveryStatus: 'failed', retryCount: 1, error: 'Test failure' });
+  r = await call('GET', '/companies/notifications?limit=100&deliveryStatus=failed', { token: AT });
+  const listA = (r.json.data || []).map((n) => String(n._id));
+  check('company notification list is company-scoped and excludes raw html', r.status === 200 && listA.includes(String(mailA._id)) && !listA.includes(String(mailB._id)) && (r.json.data || []).every((n) => n.html === undefined), JSON.stringify({ status: r.status, count: listA.length }).slice(0, 200));
+  r = await call('POST', `/companies/notifications/${mailB._id}/retry`, { token: AT, body: {} });
+  check('cross-company notification retry blocked (404)', r.status === 404, JSON.stringify(r.json).slice(0, 180));
+  r = await call('POST', `/companies/notifications/${mailA._id}/retry`, { token: AT, body: {} });
+  const mailAAfter = await Notification.findById(mailA._id).lean();
+  check('failed notification retry succeeds and records lastRetryAt', r.status === 200 && mailAAfter?.deliveryStatus === 'logged' && !!mailAAfter?.lastRetryAt, JSON.stringify({ status: r.status, deliveryStatus: mailAAfter?.deliveryStatus, lastRetryAt: mailAAfter?.lastRetryAt }).slice(0, 220));
+
+  closeRealtime();
   console.log(`\n==== ${passed} passed, ${failed} failed ====`);
   server.close();
   await mongod.stop();

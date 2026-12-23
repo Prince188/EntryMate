@@ -66,15 +66,46 @@ const invitationBody = z.object({
   assetsCarried: z.string().trim().max(200).optional().default(''),
   policyAccepted: z.boolean().optional().default(false),
   notes: z.string().optional().default(''),
-  visitDate: z.string(), expectedArrival: z.string().optional().default(''), expectedDeparture: z.string().optional().default(''),
+  visitDate: z.string(),
+  visitEndDate: z.string().optional().default(''),
+  expectedArrival: z.string().optional().default(''), expectedDeparture: z.string().optional().default(''),
   approveImmediately: z.boolean().optional().default(false),
 });
+
+function normalizeVisitRange(data, { allowMultiDay = false } = {}) {
+  const visitDate = new Date(data.visitDate);
+  if (!data.visitDate || Number.isNaN(visitDate.getTime())) {
+    throw new ApiError(400, 'Please select a valid visit date', 'INVALID_DATE');
+  }
+  let visitEndDate = null;
+  let isMultiDay = false;
+  if (data.visitEndDate) {
+    visitEndDate = new Date(data.visitEndDate);
+    if (Number.isNaN(visitEndDate.getTime())) {
+      throw new ApiError(400, 'Please select a valid end date', 'INVALID_DATE');
+    }
+    if (endOfDay(visitEndDate) < startOfDay(visitDate)) {
+      throw new ApiError(400, 'Visit end date must be on or after the start date', 'INVALID_DATE_RANGE');
+    }
+    const spanDays = Math.floor((startOfDay(visitEndDate) - startOfDay(visitDate)) / (24 * 3600 * 1000)) + 1;
+    if (spanDays > 30) {
+      throw new ApiError(400, 'Multi-day passes can span at most 30 days', 'INVALID_DATE_RANGE');
+    }
+    isMultiDay = endOfDay(visitEndDate) > endOfDay(visitDate);
+  }
+  if (isMultiDay && !allowMultiDay) {
+    throw new ApiError(403, 'Only Company Admin or HR/Manager can create multi-day passes', 'FORBIDDEN');
+  }
+  return { visitDate, visitEndDate, isMultiDay };
+}
 
 async function buildInvitation(req, data, { source = 'manual', createdBy = null, registrationLinkId = null, forceStatus = null }) {
   const targetLocId = data.locationId || (await getCompanyOffice(req.companyId))._id.toString();
   const { loc, gate } = await assertLocationGate(req.companyId, targetLocId, data.gateId);
   const host = await User.findOne({ _id: data.hostUserId, companyId: req.companyId, status: { $ne: 'suspended' } });
   if (!host) throw new ApiError(400, 'Meeting host does not belong to your company', 'TENANT_MISMATCH');
+  const allowMultiDay = ['company_admin', 'super_admin'].includes(req.user.role) || isHrOrManager(req.user.role);
+  const { visitDate, visitEndDate, isMultiDay } = normalizeVisitRange(data, { allowMultiDay });
   const visitor = await findOrCreateVisitor(req.companyId, {
     fullName: data.visitorName, email: data.visitorEmail || '', phone: data.visitorPhone,
     organization: data.visitorOrganization || '', vehicleNumber: data.vehicleNumber || '', photograph: data.photograph || '',
@@ -82,7 +113,7 @@ async function buildInvitation(req, data, { source = 'manual', createdBy = null,
   if (visitor.isBlacklisted) throw new ApiError(403, 'This visitor is blacklisted by your company and cannot be invited.', 'BLACKLISTED');
   const company = await Company.findById(req.companyId);
   let status = forceStatus || 'pending_approval';
-  if ((data.approveImmediately && (req.user.role === 'company_admin' || isHrOrManager(req.user.role))) || (req.user.role === 'employee' && forceStatus !== 'pending_approval')) {
+  if (forceStatus !== 'pending_approval' && (['company_admin', 'super_admin'].includes(req.user.role) || isHrOrManager(req.user.role) || req.user.role === 'employee')) {
     status = 'approved';
   }
 
@@ -97,7 +128,7 @@ async function buildInvitation(req, data, { source = 'manual', createdBy = null,
     assetsCarried: data.assetsCarried || '',
     policyAccepted: Boolean(data.policyAccepted),
     policyAcceptedAt: data.policyAccepted ? new Date() : null,
-    notes: data.notes, visitDate: new Date(data.visitDate),
+    notes: data.notes, visitDate, visitEndDate, isMultiDay,
     expectedArrival: data.expectedArrival, expectedDeparture: data.expectedDeparture,
     approvalStatus: status, invitationSource: source,
     createdBy: createdBy || req.user._id, registrationLinkId,
@@ -226,11 +257,17 @@ const listVisitors = asyncHandler(async (req, res) => {
   if (req.query.gateId) q.gateId = req.query.gateId;
   if (adminWide && req.query.department) q.department = req.query.department;
   if (adminWide && req.query.hostUserId) q.hostUserId = req.query.hostUserId;
-  if (req.query.date) { const d = new Date(req.query.date); q.visitDate = { $gte: startOfDay(d), $lte: endOfDay(d) }; }
+  if (req.query.date) {
+    const d = new Date(req.query.date);
+    const ds = startOfDay(d); const de = endOfDay(d);
+    q.visitDate = { $lte: de };
+    q.$and = [...(q.$and || []), { $or: [{ visitEndDate: { $gte: ds } }, { visitEndDate: null, visitDate: { $gte: ds } }, { visitEndDate: { $exists: false }, visitDate: { $gte: ds } }] }];
+  }
   if (req.query.from || req.query.to) {
-    q.visitDate = {};
-    if (req.query.from) q.visitDate.$gte = new Date(req.query.from);
-    if (req.query.to) q.visitDate.$lte = endOfDay(new Date(req.query.to));
+    const from = req.query.from ? startOfDay(new Date(req.query.from)) : null;
+    const to = req.query.to ? endOfDay(new Date(req.query.to)) : null;
+    if (to) q.visitDate = { ...(q.visitDate || {}), $lte: to };
+    if (from) q.$and = [...(q.$and || []), { $or: [{ visitEndDate: { $gte: from } }, { visitEndDate: null, visitDate: { $gte: from } }, { visitEndDate: { $exists: false }, visitDate: { $gte: from } }] }];
   }
   if (req.query.search) {
     const visitors = await Visitor.find({ companyId: req.companyId, $or: [{ fullName: { $regex: req.query.search, $options: 'i' } }, { phone: { $regex: req.query.search } }, { email: { $regex: req.query.search, $options: 'i' } }] }).select('_id').lean();
@@ -249,12 +286,14 @@ const listVisitors = asyncHandler(async (req, res) => {
     .populate('locationId', 'locationName locationId').populate('gateId', 'gateName gateId gateType')
     .populate('approvedBy', 'fullName').lean();
   // attach gate pass meta (no secrets) + log status
+  const { VisitorLog } = require('../models/Visitor');
   const data = await Promise.all(items.map(async (inv) => {
-    const [pass, log] = await Promise.all([
+    const [pass, log, logCount] = await Promise.all([
       GatePass.findOne({ visitorInvitationId: inv._id }).select('status validUntil otpExpiresAt usedAt').lean(),
-      (await require('../models/Visitor').VisitorLog.findOne({ visitorInvitationId: inv._id }).lean()),
+      VisitorLog.findOne({ visitorInvitationId: inv._id }).sort({ checkInTime: -1 }).lean(),
+      VisitorLog.countDocuments({ visitorInvitationId: inv._id }),
     ]);
-    return { ...inv, gatePass: pass, log };
+    return { ...inv, gatePass: pass, log, logCount };
   }));
   sendList(res, data, { page, limit, total, totalPages });
 });
@@ -267,8 +306,9 @@ const getVisitor = asyncHandler(async (req, res) => {
   if (!canAccessInvitation(req.user, inv)) throw new ApiError(403, 'You can only view your own visitor records');
   const pass = await GatePass.findOne({ visitorInvitationId: inv._id }).lean();
   const { VisitorLog } = require('../models/Visitor');
-  const log = await VisitorLog.findOne({ visitorInvitationId: inv._id }).populate('checkedInBy', 'fullName').populate('checkedOutBy', 'fullName').lean();
-  res.json({ success: true, data: { ...inv, gatePass: pass ? { status: pass.status, validUntil: pass.validUntil, otpExpiresAt: pass.otpExpiresAt, usedAt: pass.usedAt } : null, log } });
+  const visitLogs = await VisitorLog.find({ visitorInvitationId: inv._id }).sort({ checkInTime: -1 }).populate('checkedInBy', 'fullName').populate('checkedOutBy', 'fullName').populate('entryGateId', 'gateName').populate('exitGateId', 'gateName').lean();
+  const log = visitLogs[0] || null;
+  res.json({ success: true, data: { ...inv, gatePass: pass ? { status: pass.status, validUntil: pass.validUntil, otpExpiresAt: pass.otpExpiresAt, usedAt: pass.usedAt } : null, log, visitLogs, logCount: visitLogs.length } });
 });
 
 // Re-send / reveal pass to host (admin/hr/host only) — generates fresh OTP+QR
@@ -296,14 +336,11 @@ const regeneratePass = asyncHandler(async (req, res) => {
 const rescheduleInvitation = asyncHandler(async (req, res) => {
   const data = z.object({
     visitDate: z.string(),
+    visitEndDate: z.string().optional().default(''),
     expectedArrival: z.string().trim().optional().default(''),
     expectedDeparture: z.string().trim().optional().default(''),
     gateId: z.string().optional(),
   }).parse(req.body || {});
-  const visitDate = new Date(data.visitDate);
-  if (!data.visitDate || Number.isNaN(visitDate.getTime())) {
-    throw new ApiError(400, 'Please select a valid visit date', 'INVALID_DATE');
-  }
   const inv = await VisitorInvitation.findOne({ _id: req.params.id, companyId: req.companyId });
   if (!inv) throw new ApiError(404, 'Invitation not found');
   if (!canAccessInvitation(req.user, inv)) {
@@ -312,10 +349,14 @@ const rescheduleInvitation = asyncHandler(async (req, res) => {
   if (!['pending_approval', 'approved'].includes(inv.approvalStatus)) {
     throw new ApiError(400, `This visit is ${inv.approvalStatus.replace(/_/g, ' ')} and cannot be rescheduled`);
   }
+  const allowMultiDay = ['company_admin', 'super_admin'].includes(req.user.role) || isHrOrManager(req.user.role);
+  const { visitDate, visitEndDate, isMultiDay } = normalizeVisitRange(data, { allowMultiDay });
   const targetGateId = data.gateId || inv.gateId;
   const { gate } = await assertLocationGate(req.companyId, inv.locationId, targetGateId);
   const previousGateId = inv.gateId;
   inv.visitDate = visitDate;
+  inv.visitEndDate = visitEndDate;
+  inv.isMultiDay = isMultiDay;
   inv.expectedArrival = data.expectedArrival;
   inv.expectedDeparture = data.expectedDeparture;
   inv.gateId = gate._id;
@@ -329,6 +370,8 @@ const rescheduleInvitation = asyncHandler(async (req, res) => {
   await audit(req, 'visitor.rescheduled', 'VisitorInvitation', inv._id, {
     referenceId: inv.referenceId,
     visitDate: inv.visitDate,
+    visitEndDate: inv.visitEndDate,
+    isMultiDay: inv.isMultiDay,
     gateId: inv.gateId,
     previousGateId,
   });
@@ -349,6 +392,8 @@ const rescheduleInvitation = asyncHandler(async (req, res) => {
       visitorName: visitor?.fullName || '',
       gateId: inv.gateId,
       visitDate: inv.visitDate,
+      visitEndDate: inv.visitEndDate,
+      isMultiDay: inv.isMultiDay,
       status: inv.approvalStatus,
     },
   });
@@ -802,8 +847,148 @@ const setBlacklist = asyncHandler(async (req, res) => {
   res.json({ success: true, data: visitor });
 });
 
+const bulkImportInvitations = asyncHandler(async (req, res) => {
+  const bulkRowSchema = z.object({
+    visitorName: z.string().trim().min(2),
+    visitorPhone: z.string().trim().min(7),
+    visitorEmail: z.string().trim().email().optional().or(z.literal('')).default(''),
+    visitorOrganization: z.string().trim().optional().default(''),
+    vehicleNumber: z.string().trim().optional().default(''),
+    purpose: z.string().trim().optional().default(''),
+    visitDate: z.string().trim().min(1),
+    visitEndDate: z.string().trim().optional().default(''),
+    expectedArrival: z.string().trim().optional().default(''),
+    expectedDeparture: z.string().trim().optional().default(''),
+    hostEmail: z.string().trim().email().optional().or(z.literal('')).default(''),
+    hostUserId: z.string().trim().optional().default(''),
+    gateName: z.string().trim().optional().default(''),
+    gateId: z.string().trim().optional().default(''),
+    department: z.string().trim().optional().default(''),
+  });
+  const body = z.object({
+    rows: z.array(z.any()).min(1).max(100),
+    gateId: z.string().optional().default(''),
+    locationId: z.string().optional().default(''),
+    approveImmediately: z.boolean().optional().default(false),
+  }).parse(req.body);
+
+  const defaultLocationId = body.locationId || (await getCompanyOffice(req.companyId))._id.toString();
+  const defaultGateId = body.gateId || '';
+  const created = [];
+  const errors = [];
+
+  for (let i = 0; i < body.rows.length; i++) {
+    const rawRow = body.rows[i] && typeof body.rows[i] === 'object' ? body.rows[i] : {};
+    const rowNum = i + 2; // header is row 1
+    try {
+      let row;
+      try {
+        row = bulkRowSchema.parse(rawRow);
+      } catch (err) {
+        const issue = err?.issues?.[0];
+        const field = issue?.path?.[0] ? `${issue.path[0]}: ` : '';
+        throw new ApiError(400, `${field}${issue?.message || 'Invalid row data'}`, 'INVALID_ROW');
+      }
+      // resolve host
+      let host = null;
+      if (row.hostUserId) {
+        host = await User.findOne({ _id: row.hostUserId, companyId: req.companyId, status: { $ne: 'suspended' } });
+      } else if (row.hostEmail) {
+        host = await User.findOne({ email: row.hostEmail.toLowerCase(), companyId: req.companyId, status: { $ne: 'suspended' } });
+      } else {
+        throw new ApiError(400, 'hostEmail or hostUserId is required');
+      }
+      if (!host) throw new ApiError(400, 'Host not found in your company');
+
+      // resolve gate
+      let gateId = row.gateId || defaultGateId;
+      if (!gateId && row.gateName) {
+        const gate = await Gate.findOne({ companyId: req.companyId, locationId: defaultLocationId, gateName: { $regex: `^${row.gateName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' }, status: 'active' });
+        if (!gate) throw new ApiError(400, `Gate "${row.gateName}" not found`);
+        gateId = gate._id.toString();
+      }
+      if (!gateId) throw new ApiError(400, 'gateId/gateName is required (or provide default gateId)');
+
+      const built = await buildInvitation(req, {
+        visitorName: row.visitorName,
+        visitorEmail: row.visitorEmail || '',
+        visitorPhone: row.visitorPhone,
+        visitorOrganization: row.visitorOrganization || '',
+        vehicleNumber: row.vehicleNumber || '',
+        photograph: '',
+        hostUserId: host._id.toString(),
+        locationId: defaultLocationId,
+        gateId,
+        department: row.department || host.department || '',
+        purpose: row.purpose || '',
+        accompanyingCount: 0,
+        accompanyingNames: [],
+        idProofType: '',
+        idProofLast4: '',
+        assetsCarried: '',
+        policyAccepted: false,
+        notes: '',
+        visitDate: row.visitDate,
+        visitEndDate: row.visitEndDate || '',
+        expectedArrival: row.expectedArrival || '',
+        expectedDeparture: row.expectedDeparture || '',
+        approveImmediately: body.approveImmediately,
+      }, { source: 'manual', createdBy: req.user._id, forceStatus: body.approveImmediately ? null : 'pending_approval' });
+
+      if (built.invitation.approvalStatus === 'approved') {
+        await afterApproval(built.invitation);
+      } else {
+        await notifyNewRequest(built.invitation, built.visitor, built.host);
+      }
+
+      created.push({
+        row: rowNum,
+        referenceId: built.invitation.referenceId,
+        invitationId: built.invitation._id,
+        visitorName: built.visitor.fullName,
+        hostName: built.host.fullName,
+        status: built.invitation.approvalStatus,
+      });
+    } catch (e) {
+      errors.push({
+        row: rowNum,
+        visitorName: rawRow.visitorName || '',
+        visitorPhone: rawRow.visitorPhone || '',
+        message: e.message || 'Failed to import row',
+        code: e.code || 'IMPORT_ROW_FAILED',
+      });
+    }
+  }
+
+  await audit(req, 'visitor.bulk_imported', 'VisitorInvitation', null, {
+    createdCount: created.length,
+    failedCount: errors.length,
+    totalRows: body.rows.length,
+  });
+
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: req.user._id,
+    createdBy: req.user._id,
+    gateIds: [],
+    includeGates: false,
+    staffEvents: ['visitor:updated'],
+    gateEvents: ['gate:expected_updated'],
+    payload: {
+      action: 'bulk_imported',
+      title: 'Bulk import completed',
+      message: `${created.length} invitation(s) created, ${errors.length} failed`,
+    },
+  });
+
+  res.status(201).json({
+    success: true,
+    data: { createdCount: created.length, failedCount: errors.length, created, errors },
+  });
+});
+
 module.exports = {
-  createInvitation, listVisitors, getVisitor, cancelInvitation, regeneratePass, rescheduleInvitation,
+  createInvitation, bulkImportInvitations, listVisitors, getVisitor, cancelInvitation, regeneratePass, rescheduleInvitation,
   createLink, listLinks, linkSubmissions, updateLink, deleteLink,
   getPublicLink, submitPublic,
   listPending, approve, reject, setBlacklist,

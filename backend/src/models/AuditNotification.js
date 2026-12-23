@@ -27,11 +27,13 @@ const notificationSchema = new mongoose.Schema(
     notificationType: { type: String, required: true },
     subject: { type: String, default: '' },
     body: { type: String, default: '' },
+    html: { type: String, default: '' },
     referenceId: { type: String, default: '' },
     deliveryStatus: { type: String, enum: ['sent', 'failed', 'logged', 'pending'], default: 'logged' },
     retryCount: { type: Number, default: 0 },
     error: { type: String, default: '' },
     sentAt: { type: Date, default: null },
+    lastRetryAt: { type: Date, default: null },
   },
   { timestamps: true }
 );

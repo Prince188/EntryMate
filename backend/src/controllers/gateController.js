@@ -6,7 +6,7 @@ const { Visitor, VisitorInvitation, GatePass, VisitorLog, ID_PROOF_TYPES } = req
 const { ApiError, asyncHandler, audit, hashWithPepper, startOfDay, endOfDay } = require('../utils/helpers');
 const { sendEmail } = require('../services/notificationService');
 const { emitScopedVisitorEvents } = require('../services/realtimeService');
-const { expirePastVisits, isOverstayLog } = require('../services/visitLifecycleService');
+const { expirePastVisits, isOverstayLog, visitWindow, isMultiDayInvitation } = require('../services/visitLifecycleService');
 
 /**
  * Gate verification rules (PRD §11/§14/§26):
@@ -32,7 +32,7 @@ function assertGuardGate(req, gateId) {
 const GUARD_VISITOR_SELECT = '_id fullName photograph vehicleNumber phone email organization';
 const GUARD_VISITOR_FIELDS = '_id fullName photograph vehicleNumber organization';
 const GUARD_HOST_FIELDS = '_id fullName';
-const GUARD_INVITATION_FIELDS = '_id referenceId hostUserId locationId gateId visitDate expectedArrival expectedDeparture approvalStatus invitationSource rejectionReason accompanyingCount accompanyingNames idProofType idProofLast4 assetsCarried';
+const GUARD_INVITATION_FIELDS = '_id referenceId hostUserId locationId gateId visitDate visitEndDate isMultiDay expectedArrival expectedDeparture approvalStatus invitationSource rejectionReason accompanyingCount accompanyingNames idProofType idProofLast4 assetsCarried';
 
 function maskPhone(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -79,6 +79,10 @@ async function loadPassContext(req, gate, pass) {
   return { inv, visitor, location, host, passGate };
 }
 
+function isInvInsideNow(inv) {
+  return inv?.approvalStatus === 'checked_in';
+}
+
 async function gateAllowedForPass(req, gate, ctx) {
   const { inv, location, passGate } = ctx;
   if (location._id.toString() !== gate.locationId.toString()) return false;
@@ -91,19 +95,20 @@ async function gateAllowedForPass(req, gate, ctx) {
 }
 
 async function validatePassCommon(req, gate, ctx) {
-  const { inv, location, passGate } = ctx;
+  const { inv, location } = ctx;
   if (!location || location.activationStatus !== 'active') throw new ApiError(400, 'Location is inactive', 'LOCATION_INACTIVE');
   if (gate.status !== 'active') throw new ApiError(400, 'This gate is inactive', 'GATE_INACTIVE');
   if (inv.approvalStatus === 'cancelled') throw new ApiError(400, 'This invitation has been cancelled', 'CANCELLED');
   if (inv.approvalStatus === 'rejected') throw new ApiError(400, 'This visitor was not approved', 'NOT_APPROVED');
   if (inv.approvalStatus === 'expired') throw new ApiError(400, 'This pass has expired', 'EXPIRED');
-  if (inv.approvalStatus === 'checked_in') throw new ApiError(400, 'This pass has already been used', 'ALREADY_USED');
+  if (isInvInsideNow(inv)) throw new ApiError(400, 'This pass has already been used', 'ALREADY_USED');
   if (inv.approvalStatus === 'checked_out') throw new ApiError(400, 'This visitor has already checked out', 'ALREADY_USED');
   if (inv.approvalStatus !== 'approved') throw new ApiError(400, 'This visitor is not approved for entry', 'NOT_APPROVED');
-  // visit date check (same calendar day, local server tz)
-  const todayS = startOfDay(); const todayE = endOfDay();
-  const vd = new Date(inv.visitDate);
-  if (vd < todayS || vd > todayE) throw new ApiError(400, 'Invalid visit date — this pass is not valid today', 'WRONG_DATE');
+  // visit date window check (supports multi-day passes)
+  const todayS = startOfDay();
+  const todayE = endOfDay();
+  const { start, end } = visitWindow(inv);
+  if (todayE < start || todayS > end) throw new ApiError(400, 'Invalid visit date — this pass is not valid today', 'WRONG_DATE');
   // gate check (strict by default; company settings may allow alternates at same location)
   if (!(await gateAllowedForPass(req, gate, ctx))) {
     if (location._id.toString() !== gate.locationId.toString()) throw new ApiError(400, 'Wrong location for this gate', 'WRONG_LOCATION');
@@ -197,7 +202,8 @@ const verifyOtp = asyncHandler(async (req, res) => {
     success: true, data: {
       verified: true, via: 'otp', invitationId: ctx.inv._id, referenceId: ctx.inv.referenceId,
       visitor: ctx.visitor, host: ctx.host, location: ctx.location, gate: ctx.passGate,
-      visitDate: ctx.inv.visitDate, expectedArrival: ctx.inv.expectedArrival,
+      visitDate: ctx.inv.visitDate, visitEndDate: ctx.inv.visitEndDate, isMultiDay: ctx.inv.isMultiDay,
+      expectedArrival: ctx.inv.expectedArrival,
       accompanyingCount: ctx.inv.accompanyingCount || 0,
       accompanyingNames: ctx.inv.accompanyingNames || [],
       idProofType: ctx.inv.idProofType || '', idProofLast4: ctx.inv.idProofLast4 || '',
@@ -225,7 +231,8 @@ const verifyQr = asyncHandler(async (req, res) => {
     success: true, data: {
       verified: true, via: 'qr', invitationId: ctx.inv._id, referenceId: ctx.inv.referenceId,
       visitor: ctx.visitor, host: ctx.host, location: ctx.location, gate: ctx.passGate,
-      visitDate: ctx.inv.visitDate, expectedArrival: ctx.inv.expectedArrival,
+      visitDate: ctx.inv.visitDate, visitEndDate: ctx.inv.visitEndDate, isMultiDay: ctx.inv.isMultiDay,
+      expectedArrival: ctx.inv.expectedArrival,
       accompanyingCount: ctx.inv.accompanyingCount || 0,
       accompanyingNames: ctx.inv.accompanyingNames || [],
       idProofType: ctx.inv.idProofType || '', idProofLast4: ctx.inv.idProofLast4 || '',
@@ -250,15 +257,20 @@ const checkIn = asyncHandler(async (req, res) => {
   const location = await Location.findById(inv.locationId);
   if (!location || location.activationStatus !== 'active') throw new ApiError(400, 'Location is inactive', 'LOCATION_INACTIVE');
   const ctxForGate = await loadPassContext(req, gate, { visitorInvitationId: inv._id });
+  // validate full pass window/gate rules
+  await validatePassCommon(req, gate, ctxForGate);
   if (!(await gateAllowedForPass(req, gate, ctxForGate))) throw new ApiError(400, 'Wrong gate — visitor is approved for a different gate', 'WRONG_GATE');
 
   const now = new Date();
   const isWalkIn = inv.invitationSource === 'walk_in';
+  const multiDay = isMultiDayInvitation(inv);
   if (!isWalkIn) {
-    // Atomic pass claim: only one request can flip active -> used
+    // Atomic pass claim: single-day active->used; multi-day remains active for remaining days.
     const claimed = await GatePass.findOneAndUpdate(
-      { visitorInvitationId: inv._id, companyId: req.companyId, status: 'active', validUntil: { $gt: now } },
-      { status: 'used', usedAt: now, usedVia: via || 'otp' },
+      { visitorInvitationId: inv._id, companyId: req.companyId, status: 'active', validUntil: { $gte: now } },
+      multiDay
+        ? { $set: { usedAt: now, usedVia: via || 'otp' } }
+        : { $set: { status: 'used', usedAt: now, usedVia: via || 'otp' } },
       { new: true }
     );
     if (!claimed) throw new ApiError(400, 'This pass is invalid, expired, or has already been used', 'ALREADY_USED');
@@ -277,7 +289,7 @@ const checkIn = asyncHandler(async (req, res) => {
     locationId: inv.locationId, branchId: inv.locationId, entryGateId: gate._id, checkedInBy: req.user._id,
     checkInTime: now, status: 'inside',
   });
-  await audit(req, 'gate.check_in', 'VisitorLog', log._id, { referenceId: inv.referenceId, gateId: gate._id, branchId: inv.locationId, via: checkInMethod }, { branchId: inv.locationId });
+  await audit(req, 'gate.check_in', 'VisitorLog', log._id, { referenceId: inv.referenceId, gateId: gate._id, branchId: inv.locationId, via: checkInMethod, multiDay }, { branchId: inv.locationId });
 
   const visitor = await Visitor.findById(inv.visitorId).select(GUARD_VISITOR_FIELDS).lean();
   const host = await User.findById(inv.hostUserId).select('fullName email').lean();
@@ -311,6 +323,52 @@ const checkIn = asyncHandler(async (req, res) => {
   res.json({ success: true, message: 'Visitor checked in', data: { invitation: updated, log, visitor } });
 });
 
+function multiDayNextStatus(inv, now = new Date()) {
+  const multiDay = isMultiDayInvitation(inv);
+  if (multiDay && endOfDay(inv.visitEndDate || inv.visitDate) > endOfDay(now)) {
+    return { invitationStatus: 'approved', passStatus: 'active', multiDay: true, finalDay: false };
+  }
+  return { invitationStatus: 'checked_out', passStatus: 'used', multiDay, finalDay: true };
+}
+
+async function applyCheckoutState({ inv, gateId, actorUserId, note = '', auditAction = 'gate.check_out', auditMeta = {}, req = null }) {
+  const now = new Date();
+  const log = await VisitorLog.findOneAndUpdate(
+    { visitorInvitationId: inv._id, status: 'inside' },
+    {
+      checkOutTime: now,
+      checkedOutBy: actorUserId,
+      exitGateId: gateId || inv.gateId,
+      status: 'checked_out',
+      ...(note ? { manualCorrection: note } : {}),
+    },
+    { new: true, sort: { checkInTime: -1 } }
+  );
+  if (!log) return null;
+
+  const next = multiDayNextStatus(inv, now);
+  const updated = await VisitorInvitation.findOneAndUpdate(
+    { _id: inv._id, approvalStatus: 'checked_in' },
+    { approvalStatus: next.invitationStatus },
+    { new: true }
+  );
+  if (!updated) {
+    // Roll back log best-effort to avoid dangling state in race
+    await VisitorLog.findByIdAndUpdate(log._id, { checkOutTime: null, checkedOutBy: null, exitGateId: null, status: 'inside' });
+    return null;
+  }
+
+  await GatePass.findOneAndUpdate(
+    { visitorInvitationId: inv._id, companyId: inv.companyId, status: 'active' },
+    { $set: { status: next.passStatus } }
+  );
+
+  if (req) {
+    await audit(req, auditAction, 'VisitorLog', log._id, { referenceId: inv.referenceId, gateId, branchId: inv.locationId, multiDay: next.multiDay, finalDay: next.finalDay, ...auditMeta }, { branchId: inv.locationId });
+  }
+  return { updated, log, next, now };
+}
+
 const checkOut = asyncHandler(async (req, res) => {
   const { invitationId, gateId } = z.object({ invitationId: z.string(), gateId: z.string().optional() }).parse(req.body);
   const inv = await VisitorInvitation.findOne({ _id: invitationId, companyId: req.companyId });
@@ -321,17 +379,9 @@ const checkOut = asyncHandler(async (req, res) => {
     const gate = await Gate.findOne({ _id: gateId, companyId: req.companyId });
     if (!gate) throw new ApiError(404, 'Exit gate not found');
   }
-  const now = new Date();
-  const updated = await VisitorInvitation.findOneAndUpdate(
-    { _id: inv._id, approvalStatus: 'checked_in' }, { approvalStatus: 'checked_out' }, { new: true }
-  );
-  if (!updated) throw new ApiError(400, 'Visitor is not currently checked in', 'NOT_INSIDE');
-  const log = await VisitorLog.findOneAndUpdate(
-    { visitorInvitationId: inv._id },
-    { checkOutTime: now, checkedOutBy: req.user._id, exitGateId: gateId || inv.gateId, status: 'checked_out' },
-    { new: true }
-  );
-  await audit(req, 'gate.check_out', 'VisitorLog', log?._id, { referenceId: inv.referenceId, gateId, branchId: inv.locationId }, { branchId: inv.locationId });
+  const result = await applyCheckoutState({ inv, gateId, actorUserId: req.user._id, req });
+  if (!result) throw new ApiError(400, 'Visitor is not currently checked in', 'NOT_INSIDE');
+  const { updated, log, next, now } = result;
   const visitor = await Visitor.findById(inv.visitorId);
   const host = await User.findById(inv.hostUserId);
   if (host?.email) {
@@ -357,7 +407,7 @@ const checkOut = asyncHandler(async (req, res) => {
       invitationId: inv._id,
       visitorName: visitor?.fullName || '',
       gateId: gateId || inv.gateId,
-      status: 'checked_out',
+      status: next.invitationStatus,
     },
   });
   res.json({ success: true, message: 'Visitor checked out', data: { invitation: updated, log } });
@@ -369,19 +419,17 @@ const manualCheckOut = asyncHandler(async (req, res) => {
   const inv = await VisitorInvitation.findOne({ _id: req.params.id, companyId: req.companyId });
   if (!inv) throw new ApiError(404, 'Invitation not found');
   if (inv.approvalStatus !== 'checked_in') throw new ApiError(400, 'Visitor is not currently checked in');
-  const now = new Date();
-  await VisitorInvitation.findOneAndUpdate({ _id: inv._id, approvalStatus: 'checked_in' }, { approvalStatus: 'checked_out' });
-  const log = await VisitorLog.findOneAndUpdate(
-    { visitorInvitationId: inv._id },
-    { checkOutTime: now, checkedOutBy: req.user._id, status: 'checked_out', manualCorrection: note || `Manual correction by ${req.user.fullName} (${req.user.role})` },
-    { new: true }
-  );
-  await audit(req, 'gate.manual_checkout', 'VisitorLog', log?._id, { referenceId: inv.referenceId, note });
+  const result = await applyCheckoutState({
+    inv, gateId: inv.gateId, actorUserId: req.user._id,
+    note: note || `Manual correction by ${req.user.fullName} (${req.user.role})`,
+    auditAction: 'gate.manual_checkout', auditMeta: { note }, req,
+  });
+  if (!result) throw new ApiError(400, 'Visitor is not currently checked in');
   emitScopedVisitorEvents({
     companyId: req.companyId,
     hostUserId: inv.hostUserId,
     createdBy: inv.createdBy,
-    gateIds: [inv.gateId, log?.entryGateId],
+    gateIds: [inv.gateId, result.log?.entryGateId],
     includeGates: true,
     staffEvents: ['visitor:updated', 'gate:checked_out'],
     gateEvents: ['gate:checked_out', 'gate:expected_updated'],
@@ -392,10 +440,10 @@ const manualCheckOut = asyncHandler(async (req, res) => {
       referenceId: inv.referenceId,
       invitationId: inv._id,
       gateId: inv.gateId,
-      status: 'checked_out',
+      status: result.next.invitationStatus,
     },
   });
-  res.json({ success: true, data: { invitation: inv, log } });
+  res.json({ success: true, data: { invitation: result.updated, log: result.log } });
 });
 
 // Staff/host or admin exit from company main screen / visitors page
@@ -410,26 +458,16 @@ const staffCheckOut = asyncHandler(async (req, res) => {
   }
   if (inv.approvalStatus !== 'checked_in') throw new ApiError(400, 'Visitor is not currently checked in', 'NOT_INSIDE');
 
-  const now = new Date();
-  const updated = await VisitorInvitation.findOneAndUpdate(
-    { _id: inv._id, approvalStatus: 'checked_in' },
-    { approvalStatus: 'checked_out' },
-    { new: true }
-  );
-  if (!updated) throw new ApiError(400, 'Visitor is not currently checked in', 'NOT_INSIDE');
-
-  const log = await VisitorLog.findOneAndUpdate(
-    { visitorInvitationId: inv._id },
-    {
-      checkOutTime: now,
-      checkedOutBy: req.user._id,
-      exitGateId: inv.gateId,
-      status: 'checked_out',
-      manualCorrection: note || `Checked out from dashboard by ${req.user.fullName} (${req.user.role.replace(/_/g, ' ')})`,
-    },
-    { new: true }
-  );
-  await audit(req, 'gate.staff_checkout', 'VisitorLog', log?._id, { referenceId: inv.referenceId, role: req.user.role, note, branchId: inv.locationId }, { branchId: inv.locationId });
+  const result = await applyCheckoutState({
+    inv,
+    gateId: inv.gateId,
+    actorUserId: req.user._id,
+    note: note || `Checked out from dashboard by ${req.user.fullName} (${req.user.role.replace(/_/g, ' ')})`,
+    auditAction: 'gate.staff_checkout',
+    auditMeta: { role: req.user.role, note },
+    req,
+  });
+  if (!result) throw new ApiError(400, 'Visitor is not currently checked in', 'NOT_INSIDE');
 
   const [visitor, host] = await Promise.all([
     Visitor.findById(inv.visitorId).select('fullName').lean(),
@@ -441,7 +479,7 @@ const staffCheckOut = asyncHandler(async (req, res) => {
       recipient: host.email,
       type: 'visitor_checked_out',
       subject: `Visitor checked out — ${visitor?.fullName || ''}`,
-      body: `Hello ${host.fullName},\n\n${visitor?.fullName || 'Your visitor'} (${inv.referenceId}) was marked checked out by ${req.user.fullName} at ${now.toLocaleString()}.\n\n— EntryMate`,
+      body: `Hello ${host.fullName},\n\n${visitor?.fullName || 'Your visitor'} (${inv.referenceId}) was marked checked out by ${req.user.fullName} at ${result.now.toLocaleString()}.\n\n— EntryMate`,
       referenceId: inv.referenceId,
     });
   }
@@ -450,7 +488,7 @@ const staffCheckOut = asyncHandler(async (req, res) => {
     companyId: req.companyId,
     hostUserId: inv.hostUserId,
     createdBy: inv.createdBy,
-    gateIds: [inv.gateId, log?.entryGateId],
+    gateIds: [inv.gateId, result.log?.entryGateId],
     includeGates: true,
     staffEvents: ['visitor:updated', 'gate:checked_out'],
     gateEvents: ['gate:checked_out', 'gate:expected_updated'],
@@ -462,10 +500,10 @@ const staffCheckOut = asyncHandler(async (req, res) => {
       invitationId: inv._id,
       visitorName: visitor?.fullName || '',
       gateId: inv.gateId,
-      status: 'checked_out',
+      status: result.next.invitationStatus,
     },
   });
-  res.json({ success: true, message: 'Visitor checked out', data: { invitation: updated, log } });
+  res.json({ success: true, message: 'Visitor checked out', data: { invitation: result.updated, log: result.log } });
 });
 
 const currentVisitors = asyncHandler(async (req, res) => {
@@ -499,7 +537,6 @@ const currentVisitors = asyncHandler(async (req, res) => {
 
 // Clear all previous-day visits still marked inside (admin / supervisor only)
 const clearStale = asyncHandler(async (req, res) => {
-  const now = new Date();
   const staleLogs = await VisitorLog.find({
     companyId: req.companyId,
     status: 'inside',
@@ -507,29 +544,23 @@ const clearStale = asyncHandler(async (req, res) => {
   });
   let cleared = 0;
   for (const stale of staleLogs) {
-    const log = await VisitorLog.findOneAndUpdate(
-      { _id: stale._id, status: 'inside' },
-      {
-        status: 'checked_out',
-        checkOutTime: now,
-        checkedOutBy: req.user._id,
-        manualCorrection: `Previous-day visit cleared by ${req.user.fullName} (${req.user.role.replace(/_/g, ' ')})`,
-      },
-      { new: true }
-    );
-    if (!log) continue;
-    const inv = await VisitorInvitation.findOneAndUpdate(
-      { _id: stale.visitorInvitationId, companyId: req.companyId, approvalStatus: 'checked_in' },
-      { approvalStatus: 'checked_out' },
-      { new: true }
-    );
+    const inv = await VisitorInvitation.findOne({ _id: stale.visitorInvitationId, companyId: req.companyId, approvalStatus: 'checked_in' });
     if (!inv) continue;
+    const result = await applyCheckoutState({
+      inv,
+      gateId: inv.gateId,
+      actorUserId: req.user._id,
+      note: `Previous-day visit cleared by ${req.user.fullName} (${req.user.role.replace(/_/g, ' ')})`,
+      auditAction: 'gate.clear_stale_item',
+      req,
+    });
+    if (!result) continue;
     cleared += 1;
     emitScopedVisitorEvents({
       companyId: req.companyId,
       hostUserId: inv.hostUserId,
       createdBy: inv.createdBy,
-      gateIds: [inv.gateId, log.entryGateId],
+      gateIds: [inv.gateId, result.log.entryGateId],
       includeGates: true,
       staffEvents: ['visitor:updated', 'gate:checked_out'],
       gateEvents: ['gate:checked_out', 'gate:expected_updated'],
@@ -540,7 +571,7 @@ const clearStale = asyncHandler(async (req, res) => {
         referenceId: inv.referenceId,
         invitationId: inv._id,
         gateId: inv.gateId,
-        status: 'checked_out',
+        status: result.next.invitationStatus,
       },
     });
   }
@@ -561,13 +592,19 @@ const gateDashboard = asyncHandler(async (req, res) => {
   }
   const gates = await Gate.find({ companyId: req.companyId, _id: { $in: gateIds.length ? gateIds : assignedGates } })
     .populate('locationId', 'locationName locationId activationStatus city').lean();
-  const today = { $gte: startOfDay(), $lte: endOfDay() };
+  const todayStart = startOfDay();
+  const todayEnd = endOfDay();
   const expectedQ = {
     companyId: req.companyId,
-    visitDate: today,
-    $or: [
-      { approvalStatus: { $in: ['approved', 'checked_in'] } },
-      { invitationSource: 'walk_in', approvalStatus: { $in: ['pending_approval', 'approved', 'rejected', 'checked_in'] } },
+    visitDate: { $lte: todayEnd },
+    $and: [
+      { $or: [{ visitEndDate: { $gte: todayStart } }, { visitEndDate: null, visitDate: { $gte: todayStart } }, { visitEndDate: { $exists: false }, visitDate: { $gte: todayStart } }] },
+      {
+        $or: [
+          { approvalStatus: { $in: ['approved', 'checked_in'] } },
+          { invitationSource: 'walk_in', approvalStatus: { $in: ['pending_approval', 'approved', 'rejected', 'checked_in'] } },
+        ],
+      },
     ],
   };
   if (gateIds.length) expectedQ.gateId = { $in: gateIds };
@@ -586,12 +623,19 @@ const gateDashboard = asyncHandler(async (req, res) => {
 const expectedVisitors = asyncHandler(async (req, res) => {
   await expirePastVisits(req.companyId);
   const assigned = (req.user.assignedGates || []).map(String);
+  const todayStart = startOfDay();
+  const todayEnd = endOfDay();
   const q = {
     companyId: req.companyId,
-    visitDate: { $gte: startOfDay(), $lte: endOfDay() },
-    $or: [
-      { approvalStatus: { $in: ['approved', 'pending_approval', 'checked_in'] } },
-      { invitationSource: 'walk_in', approvalStatus: 'rejected' },
+    visitDate: { $lte: todayEnd },
+    $and: [
+      { $or: [{ visitEndDate: { $gte: todayStart } }, { visitEndDate: null, visitDate: { $gte: todayStart } }, { visitEndDate: { $exists: false }, visitDate: { $gte: todayStart } }] },
+      {
+        $or: [
+          { approvalStatus: { $in: ['approved', 'pending_approval', 'checked_in'] } },
+          { invitationSource: 'walk_in', approvalStatus: 'rejected' },
+        ],
+      },
     ],
   };
   if (req.user.role === 'security_guard') q.gateId = { $in: req.user.assignedGates || [] };
@@ -618,13 +662,87 @@ const gateHistory = asyncHandler(async (req, res) => {
     .populate('visitorId', 'fullName').populate('entryGateId', 'gateName').populate('exitGateId', 'gateName')
     .populate('checkedInBy', 'fullName').populate('checkedOutBy', 'fullName').populate('locationId', 'locationName').lean();
   const data = await Promise.all(logs.map(async (log) => {
-    const inv = await VisitorInvitation.findById(log.visitorInvitationId).select('referenceId hostUserId').populate('hostUserId', GUARD_HOST_FIELDS).lean();
+    const inv = await VisitorInvitation.findById(log.visitorInvitationId).select('referenceId hostUserId visitDate visitEndDate isMultiDay').populate('hostUserId', GUARD_HOST_FIELDS).lean();
     return { ...log, invitation: inv };
   }));
   res.json({ success: true, data });
 });
 
 // ---------- Walk-in ----------
+async function findInvitationForScan(companyId, rawCode) {
+  const code = String(rawCode || '').trim();
+  if (!code) return null;
+  // referenceId (case-insensitive)
+  const byRef = await VisitorInvitation.findOne({ companyId, referenceId: { $regex: `^${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } });
+  if (byRef) return byRef;
+  // QR token can be raw token, JSON, or URL
+  let token = code;
+  try { const parsed = JSON.parse(code); if (parsed?.qrToken) token = String(parsed.qrToken); } catch {}
+  if (token.includes('/')) token = token.split('/').pop();
+  const pass = await GatePass.findOne({ companyId, qrTokenHash: hashWithPepper(token) }).select('visitorInvitationId').lean();
+  if (!pass?.visitorInvitationId) return null;
+  return VisitorInvitation.findOne({ _id: pass.visitorInvitationId, companyId });
+}
+
+// Scan-to-exit: accepts QR token/URL/JSON or referenceId and checks out a checked-in visitor.
+const scanCheckout = asyncHandler(async (req, res) => {
+  const { code, gateId } = z.object({ code: z.string().trim().min(3), gateId: z.string() }).parse(req.body);
+  assertGuardGate(req, gateId);
+  const gate = await Gate.findOne({ _id: gateId, companyId: req.companyId, status: 'active' });
+  if (!gate) throw new ApiError(404, 'Active gate not found at your company', 'NOT_FOUND');
+
+  const inv = await findInvitationForScan(req.companyId, code);
+  if (!inv || String(inv.companyId) !== String(req.companyId)) {
+    throw new ApiError(404, 'No matching visitor found for this code', 'NOT_FOUND');
+  }
+  if (inv.approvalStatus !== 'checked_in') {
+    throw new ApiError(400, 'Visitor is not currently checked in', 'NOT_INSIDE');
+  }
+
+  const result = await applyCheckoutState({
+    inv,
+    gateId: gate._id,
+    actorUserId: req.user._id,
+    auditAction: 'gate.check_out',
+    auditMeta: { via: 'scan_checkout' },
+    req,
+  });
+  if (!result) throw new ApiError(400, 'Visitor is not currently checked in', 'NOT_INSIDE');
+
+  const [visitor, host] = await Promise.all([
+    Visitor.findById(inv.visitorId).select(GUARD_VISITOR_SELECT).lean(),
+    User.findById(inv.hostUserId).select('fullName email').lean(),
+  ]);
+  if (host?.email) {
+    await sendEmail({
+      companyId: req.companyId, recipient: host.email, type: 'visitor_checked_out',
+      subject: `Visitor checked out — ${visitor?.fullName || ''}`,
+      body: `Hello ${host.fullName},\n\n${visitor?.fullName || 'Your visitor'} (${inv.referenceId}) checked out at ${result.now.toLocaleString()}.\n\n— EntryMate`,
+      referenceId: inv.referenceId,
+    });
+  }
+  emitScopedVisitorEvents({
+    companyId: req.companyId,
+    hostUserId: inv.hostUserId,
+    createdBy: inv.createdBy,
+    gateIds: [gate._id, inv.gateId, result.log?.entryGateId],
+    includeGates: true,
+    staffEvents: ['visitor:updated', 'gate:checked_out'],
+    gateEvents: ['gate:checked_out', 'gate:expected_updated'],
+    payload: {
+      action: 'scan_checkout',
+      title: 'Visitor checked out',
+      message: `${visitor?.fullName || 'Visitor'} checked out by scan`,
+      referenceId: inv.referenceId,
+      invitationId: inv._id,
+      visitorName: visitor?.fullName || '',
+      gateId: gate._id,
+      status: result.next.invitationStatus,
+    },
+  });
+  res.json({ success: true, message: 'Visitor checked out', data: { invitation: result.updated, log: result.log, visitor: sanitizeGuardVisitor(visitor) } });
+});
+
 const createWalkIn = asyncHandler(async (req, res) => {
   const data = z.object({
     visitorName: z.string().trim().min(2), visitorPhone: z.string().trim().min(7),
@@ -753,4 +871,4 @@ const createWalkIn = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { verifyOtp, verifyQr, checkIn, checkOut, manualCheckOut, staffCheckOut, clearStale, currentVisitors, gateDashboard, expectedVisitors, gateHistory, createWalkIn };
+module.exports = { verifyOtp, verifyQr, checkIn, checkOut, manualCheckOut, staffCheckOut, clearStale, scanCheckout, currentVisitors, gateDashboard, expectedVisitors, gateHistory, createWalkIn };

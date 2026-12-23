@@ -42,6 +42,8 @@ const invitationSchema = new mongoose.Schema(
     purpose: { type: String, default: '' },
     notes: { type: String, default: '' },
     visitDate: { type: Date, required: true },
+    visitEndDate: { type: Date, default: null },
+    isMultiDay: { type: Boolean, default: false },
     expectedArrival: { type: String, default: '' },
     expectedDeparture: { type: String, default: '' },
     approvalStatus: { type: String, enum: INVITATION_STATUSES, default: 'pending_approval' },
@@ -114,7 +116,7 @@ gatePassSchema.index({ companyId: 1, status: 1, validUntil: 1 });
 const visitorLogSchema = new mongoose.Schema(
   {
     companyId: { type: mongoose.Schema.Types.ObjectId, ref: 'Company', required: true, index: true },
-    visitorInvitationId: { type: mongoose.Schema.Types.ObjectId, ref: 'VisitorInvitation', required: true, unique: true },
+    visitorInvitationId: { type: mongoose.Schema.Types.ObjectId, ref: 'VisitorInvitation', required: true },
     visitorId: { type: mongoose.Schema.Types.ObjectId, ref: 'Visitor', required: true },
     locationId: { type: mongoose.Schema.Types.ObjectId, ref: 'Location', required: true },
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: 'Location', default: null, index: true },
@@ -130,6 +132,7 @@ const visitorLogSchema = new mongoose.Schema(
   { timestamps: true }
 );
 visitorLogSchema.index({ companyId: 1, status: 1, checkInTime: -1 });
+visitorLogSchema.index({ visitorInvitationId: 1, checkInTime: -1 });
 visitorLogSchema.pre('save', function (next) {
   if (this.locationId && !this.branchId) this.branchId = this.locationId;
   if (this.branchId && !this.locationId) this.locationId = this.branchId;

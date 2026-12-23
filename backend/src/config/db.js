@@ -13,6 +13,22 @@ async function connectDB() {
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 15000 });
   console.log(`MongoDB connected: ${mongoose.connection.host}/${mongoose.connection.name}`);
   mongoose.connection.on('error', (e) => console.error('MongoDB error:', e.message));
+
+  // Legacy: VisitorLog used to have a unique visitorInvitationId index which
+  // blocks multi-day passes (multiple check-ins across days). Drop it if present.
+  try {
+    const col = mongoose.connection.db.collection('visitorlogs');
+    const indexes = await col.indexes();
+    const legacy = indexes.find((idx) => idx.name === 'visitorInvitationId_1' && idx.unique);
+    if (legacy) {
+      await col.dropIndex('visitorInvitationId_1');
+      console.log('[EntryMate] Dropped legacy unique index visitorInvitationId_1 on visitorlogs');
+    }
+  } catch (e) {
+    if (e?.codeName !== 'NamespaceNotFound' && e?.code !== 26) {
+      console.warn('[EntryMate] Could not inspect/drop legacy visitorlogs index:', e.message);
+    }
+  }
 }
 
 module.exports = connectDB;

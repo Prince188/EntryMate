@@ -12,7 +12,19 @@ function oid(v) { try { return new (require('mongoose').Types.ObjectId)(v); } ca
 function baseQuery(req) {
   const q = { companyId: oid(req.companyId) };
   const adminWide = ['company_admin', 'super_admin'].includes(req.user.role);
-  if (req.query.from || req.query.to) q.visitDate = dateRange(req);
+  if (req.query.from || req.query.to) {
+    const range = dateRange(req);
+    const overlap = {};
+    if (range.$lte) overlap.visitDate = { $lte: range.$lte };
+    if (range.$gte) {
+      overlap.$or = [
+        { visitEndDate: { $gte: range.$gte } },
+        { visitEndDate: null, visitDate: { $gte: range.$gte } },
+        { visitEndDate: { $exists: false }, visitDate: { $gte: range.$gte } },
+      ];
+    }
+    q.$and = [...(q.$and || []), overlap];
+  }
   if (req.query.locationId) q.locationId = oid(req.query.locationId);
   if (req.query.gateId) q.gateId = oid(req.query.gateId);
   if (adminWide && req.query.department) q.department = req.query.department;
@@ -150,7 +162,7 @@ const entryExitReport = asyncHandler(async (req, res) => {
   const items = await VisitorInvitation.find(q).sort({ visitDate: -1 }).limit(500)
     .populate('visitorId').populate('hostUserId', 'fullName').populate('locationId', 'locationName').populate('gateId', 'gateName').lean();
   const data = await Promise.all(items.map(async (inv) => {
-    const log = await VisitorLog.findOne({ visitorInvitationId: inv._id })
+    const log = await VisitorLog.findOne({ visitorInvitationId: inv._id }).sort({ checkInTime: -1 })
       .populate('entryGateId', 'gateName').populate('exitGateId', 'gateName').populate('checkedInBy', 'fullName').populate('checkedOutBy', 'fullName').lean();
     const waitMins = log?.checkInTime && inv.createdAt ? Math.max(0, Math.round((new Date(log.checkInTime) - new Date(inv.createdAt)) / 60000)) : null;
     return { invitation: inv, log, waitMinutesApprox: waitMins };
