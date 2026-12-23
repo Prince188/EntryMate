@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { HomeHeader, HomeFooter } from './HomeChrome';
 import { ProductIllustration } from './WorkplaceIllustrations';
+import { ScribbleUnderline, HandCircle, HandTick, HandNote, StickyNote } from '../../components/PencilNotes';
 import './homepage.css';
 import { useAuth } from '../../context/AuthContext';
 
@@ -72,7 +73,7 @@ export default function FeaturesPage() {
         <section className="illustrated-page-hero">
           <div className="home-width">
             <div><p className="intro-label"><span></span> Product</p>
-              <h1>Built for the gate, the desk, and the dashboard.</h1>
+              <h1>Built for the gate, the desk, and <ScribbleUnderline>the dashboard</ScribbleUnderline>.</h1>
               <p className="hero-description">One system for HR, employees, security guards and visitors — across every location and gate your company operates.</p>
             </div>
             <div className="page-hero-art"><ProductIllustration /></div>
@@ -86,7 +87,7 @@ export default function FeaturesPage() {
               Core capabilities
             </p>
             <h2 className="mt-3 text-[28px] sm:text-[34px] font-semibold leading-[1.1] tracking-[-0.025em] text-[#243B5A]">
-              Six things, <span className="text-[#52647A]">done properly.</span>
+              Six things, <span className="text-[#52647A]"><HandCircle>done properly.</HandCircle></span>
             </h2>
 
             <div className="mt-10 grid gap-x-14 sm:grid-cols-2">
@@ -98,6 +99,7 @@ export default function FeaturesPage() {
                     <p className="mt-1.5 max-w-md text-[13px] leading-relaxed text-[#52647A]">
                       {text}
                     </p>
+                    {i === 3 && <StickyNote text="wrong gate? expired? reused? all refused." className="mt-5" />}
                   </div>
                 </div>
               ))}
@@ -119,12 +121,14 @@ export default function FeaturesPage() {
                 {COMPANY_POINTS.map((x) => (
                   <p
                     key={x}
-                    className="border-b border-[#DCE5EE] py-3.5 text-[13px] leading-relaxed text-[#52647A]"
+                    className="flex items-start gap-2.5 border-b border-[#DCE5EE] py-3.5 text-[13px] leading-relaxed text-[#52647A]"
                   >
-                    {x}
+                    <HandTick className="mt-0.5 h-[15px] w-[18px]" />
+                    <span>{x}</span>
                   </p>
                 ))}
               </div>
+              <HandNote text="one workspace per company" className="mt-5 -rotate-1" />
             </div>
 
             <div>
@@ -138,9 +142,10 @@ export default function FeaturesPage() {
                 {SECURITY_POINTS.map((x) => (
                   <p
                     key={x}
-                    className="border-b border-[#DCE5EE] py-3.5 text-[13px] leading-relaxed text-[#52647A]"
+                    className="flex items-start gap-2.5 border-b border-[#DCE5EE] py-3.5 text-[13px] leading-relaxed text-[#52647A]"
                   >
-                    {x}
+                    <HandTick className="mt-0.5 h-[15px] w-[18px]" />
+                    <span>{x}</span>
                   </p>
                 ))}
               </div>
@@ -151,12 +156,15 @@ export default function FeaturesPage() {
         {/* Next link */}
         <section className="bg-[#FFFFFF] border-b border-[#DCE5EE]">
           <div className="mx-auto home-width py-10">
-            <Link
-              to="/how-it-works"
-              className="inline-flex items-center gap-1.5 border-b border-[#DCE5EE] pb-1 text-[13px] font-medium text-[#243B5A] hover:border-[#243B5A] transition-colors"
-            >
-              See how a visit moves through it <ArrowUpRight className="h-4 w-4" />
-            </Link>
+            <div className="flex flex-wrap items-center gap-5">
+              <Link
+                to="/how-it-works"
+                className="inline-flex items-center gap-1.5 border-b border-[#DCE5EE] pb-1 text-[13px] font-medium text-[#243B5A] hover:border-[#243B5A] transition-colors"
+              >
+                See how a visit moves through it <ArrowUpRight className="h-4 w-4" />
+              </Link>
+              <HandNote text="follow one visitor, step by step" className="-rotate-1" />
+            </div>
           </div>
         </section>
 
@@ -165,7 +173,7 @@ export default function FeaturesPage() {
             <div className="home-width">
               <div className="max-w-xl">
                 <h2>
-                  See it on your own gates.
+                  See it on <HandCircle strokeClassName="text-white/85">your own gates</HandCircle>.
                 </h2>
                 <p>
                   Create your workspace, add a location and gate, and run your first verification in minutes.

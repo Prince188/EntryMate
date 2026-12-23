@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { HomeHeader, HomeFooter } from './HomeChrome';
 import { JourneyIllustration } from './WorkplaceIllustrations';
+import { ScribbleUnderline, HandCircle, HandTick, HandNote, StickyNote } from '../../components/PencilNotes';
 import './homepage.css';
 import { useAuth } from '../../context/AuthContext';
 
@@ -64,7 +65,7 @@ export default function HowItWorksPage() {
         <section className="illustrated-page-hero">
           <div className="home-width">
             <div><p className="intro-label"><span></span> Solutions</p>
-              <h1>From invitation to entry in five steps.</h1>
+              <h1>From invitation to entry in <ScribbleUnderline>five steps</ScribbleUnderline>.</h1>
               <p className="hero-description">No phone calls to the gate, no paper register, no visitor waiting around while security hunts for the host.</p>
             </div>
             <div className="page-hero-art"><JourneyIllustration /></div>
@@ -80,7 +81,7 @@ export default function HowItWorksPage() {
                   End-to-end flow
                 </p>
                 <h2 className="mt-3 text-[28px] sm:text-[32px] font-semibold leading-[1.1] tracking-[-0.025em] text-[#243B5A]">
-                  Most visits take <span className="text-[#52647A]">under a minute at the gate.</span>
+                  Most visits take <span className="text-[#52647A]"><HandCircle>under a minute</HandCircle> at the gate.</span>
                 </h2>
                 <Link
                   to="/login"
@@ -88,6 +89,7 @@ export default function HowItWorksPage() {
                 >
                   Log in to your workspace <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
+                <HandNote text="no app download needed for visitors" className="mt-5 -rotate-1" />
               </div>
             </div>
 
@@ -103,6 +105,7 @@ export default function HowItWorksPage() {
                     <p className="mt-1.5 max-w-xl text-[13px] leading-relaxed text-[#52647A]">
                       {text}
                     </p>
+                    {i === 1 && <StickyNote text="no account, no app download" className="mt-4" />}
                   </div>
                 </div>
               ))}
@@ -127,7 +130,7 @@ export default function HowItWorksPage() {
                   className="border-b border-[#DCE5EE] py-6 md:border-b-0 md:border-r md:pr-8 md:last:border-r-0 md:[&:not(:first-child)]:pl-8"
                 >
                   <p className="font-mono text-[11px] text-[#52647A]">0{i + 1}</p>
-                  <h3 className="mt-4 text-[15px] font-semibold text-[#243B5A]">{title}</h3>
+                  <h3 className="mt-4 flex items-center gap-2 text-[15px] font-semibold text-[#243B5A]"><HandTick className="h-[16px] w-[19px]" />{title}</h3>
                   <p className="mt-2 text-[13px] leading-relaxed text-[#52647A]">{text}</p>
                 </div>
               ))}
@@ -140,7 +143,7 @@ export default function HowItWorksPage() {
             <div className="home-width">
               <div className="max-w-xl">
                 <h2>
-                  Ready to modernize your gate?
+                  Ready to <HandCircle strokeClassName="text-white/85">modernize your gate</HandCircle>?
                 </h2>
                 <p>
                   Register your company, add your first location and gate, and invite your first visitor — all in minutes.

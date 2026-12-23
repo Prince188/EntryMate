@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, ArrowUpRight, Activity, Check, ClipboardList, Clock, FileText, MapPin, QrCode, ScanLine, ShieldCheck, UserCheck } from 'lucide-react';
 import { ReceptionIllustration, InvitationIllustration, PassIllustration, RecordsIllustration } from './WorkplaceIllustrations';
 import { HomeHeader, HomeFooter } from './HomeChrome';
+import { ScribbleUnderline, HandCircle, HandNote, StickyNote } from '../../components/PencilNotes';
 import './homepage.css';
 
 const benefits = [
@@ -29,9 +30,10 @@ export default function HomePage() {
     <HomeHeader />
     <main>
       <section className="home-intro"><div className="home-width intro-grid">
-        <div className="intro-copy"><p className="intro-label"><span></span> Visitor management</p><h1><span>Every visitor.</span> <span>Expected. Approved.</span> <span>Accounted for.</span></h1>
+        <div className="intro-copy"><p className="intro-label"><span></span> Visitor management</p><h1><span>Every visitor.</span> <span>Expected. Approved.</span> <span><ScribbleUnderline>Accounted for.</ScribbleUnderline></span></h1>
           <div className="intro-aside"><p>Manage visitor invitations, approvals and gate entries from one simple platform. Make every workplace entry faster, smarter and more secure.</p>
             <div className="intro-actions"><Link className="home-primary" to="/register">Get Started <ArrowRight size={17} /></Link><Link className="home-secondary" to="/features">Explore Features <ArrowUpRight size={16} /></Link></div>
+            <HandNote text="no more phone calls to the gate" className="mt-5 -rotate-1" />
           </div>
         </div>
         <div className="reception-art"><ReceptionIllustration /></div>
@@ -41,7 +43,7 @@ export default function HomePage() {
         <div className="value-list">{benefits.map(([Icon, title, description]) => <article key={title}><Icon size={23} /><h3>{title}</h3><p>{description}</p></article>)}</div>
       </div></section>
       <section className="home-comparison home-section"><div className="home-width comparison-grid">
-        <div><span className="section-label">The process</span><h2>Stop managing visitors through phone calls and paper registers.</h2></div>
+        <div><span className="section-label">The process</span><h2>Stop managing visitors through phone calls and <ScribbleUnderline>paper registers</ScribbleUnderline>.</h2><HandNote text="sound familiar?" className="mt-4 -rotate-2" /></div>
         <div className="comparison-table">
           <div className="comparison-head"><strong>Traditional process</strong><strong>With EntryMate</strong></div>
           {[
@@ -63,15 +65,17 @@ export default function HomePage() {
             <div className="feature-art"><Art /></div>
             <div className="feature-story"><h3>{title}</h3>
               {items.map(([Icon, name, description]) => <div className="story-detail" key={name}><Icon size={19} /><div><h4>{name}</h4><p>{description}</p></div></div>)}
+              {title === 'Invite before arrival' && <StickyNote text="approval before they reach the gate" className="mt-6" />}
             </div>
           </article>)}
         </div>
       </div></section>
       <section className="home-section home-workflow"><div className="home-width">
-        <span className="section-label">How it works</span><h2>Four steps. A smarter entry process.</h2>
+        <span className="section-label">How it works</span><h2>Four steps. A <ScribbleUnderline>smarter</ScribbleUnderline> entry process.</h2>
+        <HandNote text="most visits clear the gate in under a minute" className="mt-4 -rotate-1" />
         <div className="workflow-list">{steps.map(([title, description], i) => <article key={title}><span>0{i + 1}</span><h3>{title}</h3><p>{description}</p></article>)}</div>
       </div></section>
-      <section className="home-cta"><div className="home-width"><div><h2>Bring smarter visitor management to your workplace.</h2><p>Make every entry faster, simpler and more secure with EntryMate.</p></div><Link to="/register" className="home-cta-button">Get Started with EntryMate <ArrowRight size={17} /></Link></div></section>
+      <section className="home-cta"><div className="home-width"><div><h2>Bring <HandCircle strokeClassName="text-white/85">smarter</HandCircle> visitor management to your workplace.</h2><p>Make every entry faster, simpler and more secure with EntryMate.</p></div><Link to="/register" className="home-cta-button">Get Started with EntryMate <ArrowRight size={17} /></Link></div></section>
     </main>
     <HomeFooter />
   </div>;

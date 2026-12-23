@@ -4,6 +4,7 @@ import { ArrowRight, Check } from 'lucide-react';
 import client from '../../api/client';
 import { HomeHeader, HomeFooter } from './HomeChrome';
 import { PlanIllustration } from './WorkplaceIllustrations';
+import { ScribbleUnderline, HandCircle, Stamp, HandNote, StickyNote } from '../../components/PencilNotes';
 import './homepage.css';
 import './pricing-plans.css';
 import { useAuth } from '../../context/AuthContext';
@@ -92,8 +93,9 @@ export default function PricingPage() {
         <section className="illustrated-page-hero">
           <div className="home-width">
             <div><p className="intro-label"><span></span> Pricing</p>
-              <h1>Prices, plainly.</h1>
+              <h1>Prices, <ScribbleUnderline>plainly</ScribbleUnderline>.</h1>
               <p className="hero-description">One subscription per company. Locations and gates you activate must fit your plan — enforced by the server. Downgrading never deletes your records.</p>
+              <div className="mt-5"><Stamp text="Plain pricing" /></div>
             </div>
             <div className="page-hero-art"><PlanIllustration /></div>
           </div>
@@ -104,8 +106,9 @@ export default function PricingPage() {
             <div className="plans-heading">
               <div>
                 <p className="plans-eyebrow">Subscription plans</p>
-                <h2 id="plans-heading">Choose your plan</h2>
+                <h2 id="plans-heading">Choose <HandCircle>your plan</HandCircle></h2>
                 <p>Find the right fit for your locations, gates and team.</p>
+                <HandNote text="monthly or yearly — flip the toggle" className="mt-3 -rotate-1" />
               </div>
               <div className="billing-switch" role="group" aria-label="Billing period">
                 {['monthly', 'annual'].map((period) => (
@@ -164,7 +167,10 @@ export default function PricingPage() {
                 );
               })}
             </div>
-            <p className="plans-footnote">Every plan includes visitor pre-registration, self-registration links, OTP and QR verification, check-in, check-out and basic reporting.</p>
+            <div className="flex flex-wrap items-end justify-between gap-6">
+              <p className="plans-footnote">Every plan includes visitor pre-registration, self-registration links, OTP and QR verification, check-in, check-out and basic reporting.</p>
+              <StickyNote text="every plan includes OTP & QR passes" className="shrink-0" />
+            </div>
           </div>
         </section>
 
@@ -199,7 +205,7 @@ export default function PricingPage() {
             <div className="home-width">
               <div className="max-w-xl">
                 <h2>
-                  Start with one location.
+                  Start with <HandCircle strokeClassName="text-white/85">one location</HandCircle>.
                 </h2>
                 <p>
                   Register your company, activate your first premises and gate, and invite your first visitor today.

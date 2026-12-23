@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { HomeHeader, HomeFooter } from './HomeChrome';
 import { AboutIllustration } from './WorkplaceIllustrations';
+import { ScribbleUnderline, HandCircle, CrossedWord, HandTick, HandNote, StickyNote } from '../../components/PencilNotes';
 import { useAuth } from '../../context/AuthContext';
 import './homepage.css';
 
@@ -34,8 +35,8 @@ export default function AboutPage() {
         <div className="home-width">
           <div>
             <p className="intro-label"><span></span> About EntryMate</p>
-            <h1>Built around the people at the gate.</h1>
-            <p className="hero-description">EntryMate brings visitor approvals, digital passes and gate records together for workplaces across India.</p>
+            <h1>Built around <HandCircle>the people</HandCircle> at the gate.</h1>
+            <p className="hero-description">EntryMate brings visitor approvals, digital passes and gate records together for workplaces <ScribbleUnderline>across India</ScribbleUnderline>.</p>
           </div>
           <div className="page-hero-art"><AboutIllustration /></div>
         </div>
@@ -45,7 +46,7 @@ export default function AboutPage() {
         <div className="home-width">
           <p className="intro-label"><span></span> Our purpose</p>
           <h2>A simpler arrival for everyone.</h2>
-          <p className="about-lead">A paper register and a round of phone calls can leave visitors waiting and teams without a dependable record. EntryMate helps hosts approve visits in advance and gives guards a straightforward way to verify entry.</p>
+          <p className="about-lead">A <CrossedWord correction="one clean dashboard">paper register</CrossedWord> and a round of phone calls can leave visitors waiting and teams without a dependable record. EntryMate helps hosts approve visits in advance and gives guards a straightforward way to verify entry.</p>
         </div>
       </section>
 
@@ -63,7 +64,8 @@ export default function AboutPage() {
         <div className="home-width about-sector-grid">
           <div>
             <p className="intro-label"><span></span> Who it serves</p>
-            <h2>Every kind of gate.</h2>
+            <h2>Every kind of <ScribbleUnderline>gate</ScribbleUnderline>.</h2>
+            <StickyNote text="offices, factories, campuses — all covered" className="mt-6 max-w-[240px]" />
           </div>
           <div className="about-list">
             {SECTORS.map(([title, description], i) => <article key={title}>
@@ -81,17 +83,20 @@ export default function AboutPage() {
           <div className="about-principle-grid">
             {PRINCIPLES.map(([title, description], i) => <article key={title}>
               <span className="about-number">{String(i + 1).padStart(2, '0')}</span>
-              <h3>{title}</h3><p>{description}</p>
+              <h3 className="flex items-center gap-2"><HandTick className="h-[16px] w-[19px]" />{title}</h3><p>{description}</p>
             </article>)}
           </div>
-          <Link className="about-link" to="/features">Explore the product <ArrowRight size={16} /></Link>
+          <div className="flex flex-wrap items-center gap-6">
+            <Link className="about-link" to="/features">Explore the product <ArrowRight size={16} /></Link>
+            <HandNote text="see how a visit moves through it" className="-rotate-1" />
+          </div>
         </div>
       </section>
 
       <section className="home-cta">
         <div className="home-width">
           <div className="max-w-xl">
-            <h2>Put your gate on EntryMate.</h2>
+            <h2>Put your gate on <HandCircle strokeClassName="text-white/85">EntryMate</HandCircle>.</h2>
             <p>Create your workspace, add a location and invite your first visitor.</p>
           </div>
           <Link className="home-cta-button" to={dashboardDest || '/register'}>
