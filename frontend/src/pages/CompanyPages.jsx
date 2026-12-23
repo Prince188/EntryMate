@@ -1084,7 +1084,7 @@ export function CreateInvitationPage() {
     if (!multiDay) setForm((f) => ({ ...f, visitEndDate: '' }));
   };
   const [locations, setLocations] = useState([]); const [gates, setGates] = useState([]); const [hosts, setHosts] = useState([]);
-  const [form, setForm] = useState({ visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', vehicleNumber: '', hostUserId: '', locationId: '', gateId: '', department: '', purpose: '', visitDate: todayISO(), visitEndDate: '', expectedArrival: '', expectedDeparture: '', notes: '', approveImmediately: false });
+  const [form, setForm] = useState({ visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', vehicleNumber: '', hostUserId: '', locationId: '', gateId: '', department: '', purpose: '', visitDate: todayISO(), visitEndDate: '', expectedArrival: '', expectedDeparture: '', notes: '' });
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [showCreatedPass, setShowCreatedPass] = useState(false);
@@ -1126,7 +1126,7 @@ export function CreateInvitationPage() {
     }
     setBusy(true);
     try {
-      const payload = { ...form };
+      const payload = { ...form, approveImmediately: true };
       if (!isMultiDayMode) delete payload.visitEndDate;
       const { data } = await client.post('/visitors/invitations', payload);
       setResult(data.data);
@@ -1148,7 +1148,7 @@ export function CreateInvitationPage() {
       hostUserId: isEmployee ? (user?._id || '') : (user?.role === 'company_admin' || isHrOrManager(user?.role) ? (user?._id || '') : ''),
       locationId: f.locationId, gateId: f.gateId,
       department: user?.department || '', purpose: '', visitDate: todayISO(), visitEndDate: '',
-      expectedArrival: '', expectedDeparture: '', notes: '', approveImmediately: false,
+      expectedArrival: '', expectedDeparture: '', notes: '',
     }));
   };
 
@@ -1156,7 +1156,7 @@ export function CreateInvitationPage() {
     <div className="invitation-page">
       <PageHeader
         title={isMultiDayMode ? 'Create Multi-Day Pass' : 'Create Visitor Invitation'}
-        subtitle={isMultiDayMode ? 'Issue one pass valid across multiple consecutive days (max 30 days).' : (isEmployee ? 'Pre-register your visitor — their gate pass is issued right away.' : 'Pre-register a visitor. They’ll get a gate pass once approved.')}
+        subtitle={isMultiDayMode ? 'Issue one pass valid across multiple consecutive days (max 30 days) — gate pass is issued right away.' : 'Pre-register a visitor — their gate pass is issued right away.'}
         actions={canMultiDay ? (
           <div className="inline-flex rounded-md border border-[#DCE5EE] bg-[#F3F6F9] p-1">
             <button type="button" onClick={() => setInvitationMode(false)} className={`rounded px-3 py-1.5 text-[13px] font-medium transition-colors ${!isMultiDayMode ? 'bg-white text-[#243B5A] shadow-sm' : 'text-[#52647A] hover:text-[#243B5A]'}`}>Single-day invitation</button>
@@ -1243,12 +1243,6 @@ export function CreateInvitationPage() {
                 <div className="sm:col-span-2"><Field label="Purpose of visit"><Textarea value={form.purpose} onChange={set('purpose')} placeholder="Project kickoff meeting…" /></Field></div>
               </div>
             </div>
-            {(user?.role === 'company_admin' || isHrOrManager(user?.role)) && (
-              <label className="flex items-center gap-3 rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-4 py-3 cursor-pointer">
-                <input type="checkbox" checked={form.approveImmediately} onChange={set('approveImmediately')} className="h-4 w-4 accent-[#243B5A]" />
-                <span className="text-[13px] text-[#243B5A]"><b>Approve immediately &amp; issue gate pass</b> <span className="text-[#52647A]">(skips the approval step — you’re HR/Manager/Admin)</span></span>
-              </label>
-            )}
             <div className="flex flex-wrap gap-2 justify-end">
               <Button type="button" variant="secondary" onClick={() => navigate('/app/visitors')}>Cancel</Button>
               <Button type="submit" loading={busy} disabled={!activeGates.length}>Send invitation</Button>
