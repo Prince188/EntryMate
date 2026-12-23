@@ -1,6 +1,6 @@
 import {
   Users, DoorOpen, ShieldCheck, ClipboardList, Link2, CheckCircle2,
-  FileText, CreditCard, Settings, UserRound,
+  FileText, CreditCard, Settings, UserRound, CalendarDays, FileSpreadsheet,
 } from 'lucide-react';
 
 import { isHrOrManager } from '../utils/format';
@@ -8,12 +8,17 @@ import { isHrOrManager } from '../utils/format';
 export function companyDestinations(user, pending = 0) {
   const admin = user?.role === 'company_admin';
   const invite = admin || isHrOrManager(user?.role) || user?.canInviteVisitors !== false;
+  const canMultiDayOrBulk = admin || isHrOrManager(user?.role);
   return [
     {
       title: 'Visitor workspace',
       items: [
         ...(invite ? [
           { to: '/app/invitations/new', icon: UserRound, title: 'New invitation', description: 'Enter details for an upcoming visitor.', primary: true },
+          ...(canMultiDayOrBulk ? [
+            { to: '/app/invitations/new?mode=multiday', icon: CalendarDays, title: 'Multi-day pass', description: 'Create a visitor pass valid across multiple days (up to 30 days).' },
+            { to: '/app/visitors?bulk=1', icon: FileSpreadsheet, title: 'Bulk CSV invite', description: 'Upload a CSV file to invite up to 100 visitors at once.' },
+          ] : []),
           { to: '/app/registration-links', icon: Link2, title: 'Registration links', description: 'Share a link for visitors to fill in their details.' },
         ] : []),
         { to: '/app/visitors', icon: Users, title: 'Visitors', description: 'Search visits and view their status.' },

@@ -15,6 +15,13 @@ import './index.css';
   }
 })();
 
+// Guard PWA: register service worker only on /guard scope.
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator && window.location.pathname.startsWith('/guard')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw-guard.js', { scope: '/guard' }).catch(() => {});
+  });
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <App />

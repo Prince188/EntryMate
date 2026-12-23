@@ -711,6 +711,10 @@ export function CompanySettingsPage() {
   const [busy, setBusy] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
   const [auditLogs, setAuditLogs] = useState(null);
+  const [mailOpen, setMailOpen] = useState(false);
+  const [mailLogs, setMailLogs] = useState(null);
+  const [mailFilter, setMailFilter] = useState('');
+  const [mailBusyId, setMailBusyId] = useState('');
   const { toast, show } = useToast();
 
   useEffect(() => {
@@ -738,6 +742,22 @@ export function CompanySettingsPage() {
     try { const { data } = await client.get('/companies/audit-logs?limit=50'); setAuditLogs(data.data); }
     catch (e) { show(apiErrorMessage(e), 'error'); setAuditLogs([]); }
   };
+  const loadMailLogs = async (status = mailFilter) => {
+    setMailOpen(true);
+    try {
+      const { data } = await client.get('/companies/notifications', { params: { limit: 50, ...(status ? { deliveryStatus: status } : {}) } });
+      setMailLogs(data.data || []);
+    } catch (e) { show(apiErrorMessage(e), 'error'); setMailLogs([]); }
+  };
+  const retryMail = async (id) => {
+    setMailBusyId(id);
+    try {
+      await client.post(`/companies/notifications/${id}/retry`);
+      show('Email retried');
+      await loadMailLogs();
+    } catch (e) { show(apiErrorMessage(e, 'Retry failed'), 'error'); }
+    finally { setMailBusyId(''); }
+  };
 
   const Toggle = ({ k, label, hint }) => (
     <label className="flex items-start justify-between gap-4 rounded-xl border border-zinc-200 px-4 py-3.5 cursor-pointer hover:bg-zinc-100">
@@ -748,7 +768,7 @@ export function CompanySettingsPage() {
 
   return (
     <div className="max-w-4xl">
-      <PageHeader title="Office & Company Settings" subtitle="Office profile, pass & OTP policy, gate rules and notifications." actions={<Button variant="secondary" onClick={loadAudit}><Eye className="h-4 w-4" /> View Audit Log</Button>} />
+      <PageHeader title="Office & Company Settings" subtitle="Office profile, pass & OTP policy, gate rules and notifications." actions={<div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={() => loadMailLogs()}><Eye className="h-4 w-4" /> Email Delivery Log</Button><Button variant="secondary" onClick={loadAudit}><Eye className="h-4 w-4" /> View Audit Log</Button></div>} />
       <form onSubmit={save} className="space-y-4">
         <Card className="p-5 sm:p-6">
           <h3 className="font-bold text-zinc-900 flex items-center gap-2"><Building2 className="h-5 w-5 text-zinc-900" /> Company &amp; office profile</h3>
@@ -802,6 +822,37 @@ export function CompanySettingsPage() {
             ))}
           </div>
         )}
+      </Modal>
+      <Modal open={mailOpen} onClose={() => setMailOpen(false)} title="Email Delivery Log" wide>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Filter by status">
+              <Select value={mailFilter} onChange={(e) => { setMailFilter(e.target.value); loadMailLogs(e.target.value); }}>
+                <option value="">All</option>
+                <option value="sent">Sent</option>
+                <option value="failed">Failed</option>
+                <option value="logged">Logged</option>
+              </Select>
+            </Field>
+            <Button variant="secondary" onClick={() => loadMailLogs()}>Refresh</Button>
+          </div>
+          {mailLogs === null ? <Spinner /> : mailLogs.length === 0 ? <p className="text-sm text-zinc-500 text-center py-8">No email notifications yet.</p> : (
+            <div className="divide-y divide-zinc-200 max-h-[60vh] overflow-y-auto">
+              {mailLogs.map((n) => (
+                <div key={n._id} className="py-3 text-sm flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-zinc-900 break-all">{n.subject || '(no subject)'}</p>
+                    <p className="text-xs text-zinc-500">To {n.recipient} · {n.notificationType || n.type || 'email'} · {fmtDateTime(n.createdAt || n.sentAt)}</p>
+                    <p className="text-xs text-zinc-500">Status: <span className={n.deliveryStatus === 'failed' ? 'font-semibold text-red-700' : 'font-semibold text-zinc-800'}>{n.deliveryStatus || 'logged'}</span> · Retries: {n.retryCount || 0}{n.error ? ` · ${n.error}` : ''}</p>
+                  </div>
+                  {['failed', 'logged'].includes(n.deliveryStatus) && (
+                    <Button variant="secondary" loading={mailBusyId === n._id} onClick={() => retryMail(n._id)}>Retry</Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </Modal>
       <Toast toast={toast} />
     </div>

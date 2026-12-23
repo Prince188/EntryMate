@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import QRCode from 'react-qr-code';
 import {
   Users, UserCheck, Clock, LogOut as LogOutIcon, Hourglass, MapPin, DoorOpen, Plus, Search, Link2, Copy, Check,
@@ -234,7 +234,7 @@ export function CompanyDashboard() {
                                 {inv.visitorId?.organization && <span className="font-normal text-[#7A5A1E]"> · {inv.visitorId.organization}</span>}
                               </p>
                               <p className="truncate text-[12px] text-[#7A5A1E]">
-                                Meets {inv.hostUserId?.fullName || '—'} · {fmtDate(inv.visitDate)} {inv.expectedArrival}
+                                Meets {inv.hostUserId?.fullName || '—'} · {inv.isMultiDay && inv.visitEndDate ? `${fmtDate(inv.visitDate)} – ${fmtDate(inv.visitEndDate)}` : `${fmtDate(inv.visitDate)} ${inv.expectedArrival}`}
                               </p>
                               <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-[#7A5A1E]">
                                 <span className="font-mono">{inv.referenceId}</span>
@@ -544,7 +544,7 @@ export function CompanyDashboard() {
                     </span>
                     <div className="flex-1 min-w-[160px]">
                       <p className="dashboard-visitor-name text-[13px] font-medium text-[#243B5A]">{inv.visitorId?.fullName} <span className="font-normal text-[#52647A]">· meets {inv.hostUserId?.fullName}</span></p>
-                      <p className="text-[12px] text-[#52647A]"><span className="font-mono">{inv.referenceId}</span> · {fmtDate(inv.visitDate)} {inv.expectedArrival} · {inv.locationId?.locationName} / {inv.gateId?.gateName}</p>
+                      <p className="text-[12px] text-[#52647A]"><span className="font-mono">{inv.referenceId}</span> · {inv.isMultiDay && inv.visitEndDate ? `${fmtDate(inv.visitDate)} – ${fmtDate(inv.visitEndDate)}` : `${fmtDate(inv.visitDate)} ${inv.expectedArrival}`} · {inv.locationId?.locationName} / {inv.gateId?.gateName}</p>
                     </div>
                     <Badge status={inv.approvalStatus} />
                   </div>
@@ -600,9 +600,61 @@ export function CompanyDashboard() {
 }
 
 // ---------------- Visitors list ----------------
+function parseCsvLine(line) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') inQuotes = false;
+      else cur += ch;
+    } else {
+      if (ch === '"') inQuotes = true;
+      else if (ch === ',') { out.push(cur.trim()); cur = ''; }
+      else cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function parseVisitorsCsv(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n').filter((l) => l.trim());
+  if (!lines.length) return [];
+  const headers = parseCsvLine(lines[0]).map((h) => h.trim());
+  return lines.slice(1).map((line) => {
+    const cols = parseCsvLine(line);
+    const row = {};
+    headers.forEach((h, idx) => { row[h] = cols[idx] ?? ''; });
+    return {
+      visitorName: row.visitorName || row.name || '',
+      visitorPhone: row.visitorPhone || row.phone || '',
+      visitorEmail: row.visitorEmail || row.email || '',
+      visitorOrganization: row.visitorOrganization || row.organization || '',
+      vehicleNumber: row.vehicleNumber || '',
+      purpose: row.purpose || '',
+      visitDate: row.visitDate || '',
+      visitEndDate: row.visitEndDate || '',
+      expectedArrival: row.expectedArrival || '',
+      expectedDeparture: row.expectedDeparture || '',
+      hostEmail: row.hostEmail || '',
+      hostUserId: row.hostUserId || '',
+      gateName: row.gateName || '',
+      gateId: row.gateId || '',
+      department: row.department || '',
+    };
+  }).filter((r) => Object.values(r).some((v) => String(v || '').trim()));
+}
+
+const BULK_CSV_TEMPLATE = 'visitorName,visitorPhone,visitorEmail,visitorOrganization,purpose,visitDate,visitEndDate,expectedArrival,expectedDeparture,hostEmail,gateName,department\nRavi Kumar,+919876543210,ravi@example.com,Acme Corp,Meeting,2026-12-25,2026-12-27,10:00,17:00,host@company.com,Main Gate,Engineering';
+
 export function VisitorsPage() {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isCompanyAdmin = ['company_admin', 'super_admin'].includes(user?.role);
+  const canBulk = isCompanyAdmin || isHrOrManager(user?.role);
   const [items, setItems] = useState(null);
   const [meta, setMeta] = useState(null);
   const [filters, setFilters] = useState({ search: '', status: '', date: '', gateId: '', department: '' });
@@ -612,8 +664,14 @@ export function VisitorsPage() {
   const { toast, show } = useToast();
   const [cancelTarget, setCancelTarget] = useState(null);
   const [rescheduleTarget, setRescheduleTarget] = useState(null);
-  const [rescheduleForm, setRescheduleForm] = useState({ visitDate: '', expectedArrival: '', expectedDeparture: '', gateId: '' });
+  const [rescheduleForm, setRescheduleForm] = useState({ visitDate: '', visitEndDate: '', expectedArrival: '', expectedDeparture: '', gateId: '' });
   const [busy, setBusy] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkRows, setBulkRows] = useState([]);
+  const [bulkDefaultGate, setBulkDefaultGate] = useState('');
+  const [bulkApprove, setBulkApprove] = useState(false);
+  const [bulkResult, setBulkResult] = useState(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const load = useCallback(async (page = 1) => {
     const params = { page, limit: 20 };
@@ -625,6 +683,21 @@ export function VisitorsPage() {
   }, [filters, show]);
   useEffect(() => { load(1); }, [load]);
   useEffect(() => { fetchAll('/gates').then(setGates).catch(() => {}); }, []);
+  useEffect(() => {
+    if (canBulk && searchParams.get('bulk') === '1') {
+      setBulkOpen(true);
+      setBulkResult(null);
+    }
+  }, [canBulk, searchParams]);
+  const closeBulk = () => {
+    if (bulkBusy) return;
+    setBulkOpen(false);
+    if (searchParams.get('bulk')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('bulk');
+      setSearchParams(next, { replace: true });
+    }
+  };
   useSocketEvent(['visitor:updated', 'approval:new', 'approval:decided', 'gate:checked_in', 'gate:checked_out'], () => {
     load(meta?.page || 1);
   });
@@ -647,6 +720,7 @@ export function VisitorsPage() {
     setRescheduleTarget(inv);
     setRescheduleForm({
       visitDate: toDateInputValue(inv.visitDate),
+      visitEndDate: inv.visitEndDate ? toDateInputValue(inv.visitEndDate) : '',
       expectedArrival: toTimeInputValue(inv.expectedArrival),
       expectedDeparture: toTimeInputValue(inv.expectedDeparture),
       gateId: inv.gateId?._id || inv.gateId || '',
@@ -658,7 +732,9 @@ export function VisitorsPage() {
     if (!rescheduleTarget) return;
     setBusy(true);
     try {
-      const { data } = await client.patch(`/visitors/${rescheduleTarget._id}/reschedule`, rescheduleForm);
+      const payload = { ...rescheduleForm };
+      if (!canBulk) delete payload.visitEndDate;
+      const { data } = await client.patch(`/visitors/${rescheduleTarget._id}/reschedule`, payload);
       const updatedInv = data.data.invitation;
       show(data.data.gatePass ? 'Visit rescheduled. New gate pass issued and emailed.' : 'Visit rescheduled.');
       if (data.data.gatePass && (data.data.gatePass.otp || data.data.gatePass.qrToken)) {
@@ -688,9 +764,42 @@ export function VisitorsPage() {
       : String(g.locationId?._id || g.locationId) === String(rescheduleTarget?.locationId?._id || rescheduleTarget?.locationId)
   ));
 
+  const downloadBulkTemplate = () => {
+    const blob = new Blob([BULK_CSV_TEMPLATE], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'entrymate-visitor-import-template.csv'; a.click();
+    URL.revokeObjectURL(url);
+  };
+  const onBulkFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const rows = parseVisitorsCsv(text);
+    setBulkRows(rows);
+    setBulkResult(null);
+    if (!rows.length) show('No valid rows found in CSV', 'error');
+  };
+  const submitBulk = async () => {
+    if (!bulkRows.length) { show('Upload a CSV first', 'error'); return; }
+    setBulkBusy(true);
+    try {
+      const { data } = await client.post('/visitors/bulk-import', {
+        rows: bulkRows,
+        gateId: bulkDefaultGate || undefined,
+        approveImmediately: !!bulkApprove,
+      });
+      setBulkResult(data.data);
+      show('Bulk import: ' + (data.data?.createdCount || 0) + ' created, ' + (data.data?.failedCount || 0) + ' failed', data.data?.failedCount ? 'error' : 'success');
+      load();
+    } catch (err) {
+      show(apiErrorMessage(err, 'Bulk import failed'), 'error');
+    } finally { setBulkBusy(false); }
+  };
+
   return (
     <div className="visitors-page">
-      <PageHeader title="Visitors" subtitle={isCompanyAdmin ? 'Every invitation, request and visit across your company.' : 'Your visitor invitations and visits.'} actions={<Link to="/app/invitations/new"><Button><Plus className="h-4 w-4" /> New Invitation</Button></Link>} />
+      <PageHeader title="Visitors" subtitle={isCompanyAdmin ? 'Every invitation, request and visit across your company.' : 'Your visitor invitations and visits.'} actions={<div className="flex flex-wrap gap-2">{canBulk && <Button variant="secondary" onClick={() => { setBulkOpen(true); setBulkResult(null); setBulkRows([]); }}><FileSpreadsheet className="h-4 w-4" /> Bulk CSV Import</Button>}<Link to="/app/invitations/new"><Button><Plus className="h-4 w-4" /> New Invitation</Button></Link></div>} />
       <Card className="visitor-filters p-4 mb-4">
         <div className={`grid sm:grid-cols-2 ${isCompanyAdmin ? 'lg:grid-cols-6' : 'lg:grid-cols-5'} gap-3`}>
           <div className="lg:col-span-2 relative">
@@ -737,7 +846,7 @@ export function VisitorsPage() {
                     <td className={tdCls}><span className="font-mono text-[12px]">{inv.referenceId}</span><div className="text-[11px] text-[#52647A] capitalize">{inv.invitationSource?.replace(/_/g, ' ')}</div></td>
                     <td className={tdCls}>{inv.hostUserId?.fullName}<div className="text-[12px] text-[#52647A]">{inv.department}</div></td>
                     <td className={tdCls}>{inv.locationId?.locationName}<div className="text-[12px] text-[#52647A]">{inv.gateId?.gateName}</div></td>
-                    <td className={tdCls}>{fmtDate(inv.visitDate)}<div className="text-[12px] text-[#52647A]">{inv.expectedArrival}</div></td>
+                    <td className={tdCls}>{inv.isMultiDay && inv.visitEndDate ? <>{fmtDate(inv.visitDate)} – {fmtDate(inv.visitEndDate)}<div className="text-[12px] text-[#52647A]">Multi-day{inv.expectedArrival ? ` · ${inv.expectedArrival}` : ''}</div></> : <>{fmtDate(inv.visitDate)}<div className="text-[12px] text-[#52647A]">{inv.expectedArrival}</div></>}</td>
                     <td className={tdCls}><Badge status={inv.approvalStatus} /></td>
                     <td className={tdCls}>
                       <div className="flex gap-1.5">
@@ -771,7 +880,7 @@ export function VisitorsPage() {
               ['Organization', selected.visitorId?.organization || '—'], ['Vehicle', selected.visitorId?.vehicleNumber || '—'],
               ['Host', selected.hostUserId?.fullName], ['Department', selected.department || '—'],
               ['Location', selected.locationId?.locationName], ['Gate', selected.gateId?.gateName],
-              ['Visit date', fmtDate(selected.visitDate)], ['Arrival – Departure', `${selected.expectedArrival || '—'} – ${selected.expectedDeparture || '—'}`],
+              ['Visit date', selected.isMultiDay && selected.visitEndDate ? `${fmtDate(selected.visitDate)} – ${fmtDate(selected.visitEndDate)} (multi-day)` : fmtDate(selected.visitDate)], ['Arrival – Departure', `${selected.expectedArrival || '—'} – ${selected.expectedDeparture || '—'}`],
               ['Accompanying guests', formatAccompanying(selected.accompanyingCount, selected.accompanyingNames)],
               ['ID proof check', formatIdProof(selected.idProofType, selected.idProofLast4)],
               ['Items carried', selected.assetsCarried || '—'],
@@ -835,6 +944,11 @@ export function VisitorsPage() {
               <Field label="Visit date">
                 <Input type="date" required value={rescheduleForm.visitDate} onChange={(e) => setRescheduleForm((f) => ({ ...f, visitDate: e.target.value }))} />
               </Field>
+              {canBulk && (
+                <Field label="End date (optional — multi-day)" hint="Leave empty for a single-day visit. Max 30 days.">
+                  <Input type="date" min={rescheduleForm.visitDate || todayISO()} value={rescheduleForm.visitEndDate} onChange={(e) => setRescheduleForm((f) => ({ ...f, visitEndDate: e.target.value }))} />
+                </Field>
+              )}
               <Field label="Entry gate">
                 <Select required value={rescheduleForm.gateId} onChange={(e) => setRescheduleForm((f) => ({ ...f, gateId: e.target.value }))}>
                   <option value="">Select gate</option>
@@ -854,6 +968,42 @@ export function VisitorsPage() {
             </div>
           </form>
         )}
+      </Modal>
+      <Modal open={bulkOpen && canBulk} onClose={closeBulk} title="Bulk CSV Import" wide>
+        <div className="space-y-4">
+          <p className="text-sm text-zinc-600">Upload a CSV (max 100 rows). Required columns: <span className="font-mono">visitorName, visitorPhone, visitDate, hostEmail</span> (or hostUserId). Optional: visitorEmail, visitorOrganization, purpose, visitEndDate, expectedArrival, expectedDeparture, gateName/gateId, department, vehicleNumber.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={downloadBulkTemplate}><Download className="h-4 w-4" /> Download template</Button>
+            <label className="inline-flex items-center gap-2 rounded-md border border-[#DCE5EE] bg-white px-3 py-2 text-sm font-medium text-[#243B5A] hover:bg-[#F3F6F9] cursor-pointer">
+              <FileSpreadsheet className="h-4 w-4" /> Upload CSV
+              <input type="file" accept=".csv,text/csv" className="hidden" onChange={onBulkFile} />
+            </label>
+          </div>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Default gate (used when row has no gate)">
+              <Select value={bulkDefaultGate} onChange={(e) => setBulkDefaultGate(e.target.value)}>
+                <option value="">Select gate…</option>
+                {gates.filter((g) => g.status === 'active').map((g) => <option key={g._id} value={g._id}>{g.gateName}</option>)}
+              </Select>
+            </Field>
+            <label className="flex items-center gap-3 rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-4 py-3 cursor-pointer mt-6">
+              <input type="checkbox" checked={bulkApprove} onChange={(e) => setBulkApprove(e.target.checked)} className="h-4 w-4 accent-[#243B5A]" />
+              <span className="text-[13px] text-[#243B5A]"><b>Approve immediately</b> <span className="text-[#52647A]">(issue passes now)</span></span>
+            </label>
+          </div>
+          {bulkRows.length > 0 && <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3 py-2 text-sm text-[#243B5A]">{bulkRows.length} row(s) ready to import.</div>}
+          {bulkResult && (
+            <div className="space-y-2">
+              <div className="rounded-md border border-[#DCE5EE] bg-white px-3 py-2 text-sm"><b>{bulkResult.createdCount}</b> created, <b className="text-red-700">{bulkResult.failedCount}</b> failed.</div>
+              {bulkResult.errors?.length > 0 && <div className="max-h-48 overflow-auto rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-800 space-y-1">{bulkResult.errors.map((er, idx) => <div key={idx}>Row {er.row}: {er.visitorName || '—'} — {er.message}</div>)}</div>}
+              {bulkResult.created?.length > 0 && <div className="max-h-40 overflow-auto rounded-md border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 space-y-1">{bulkResult.created.slice(0, 20).map((c, idx) => <div key={idx}>Row {c.row}: {c.visitorName} ({c.referenceId}) — {c.status}</div>)}{bulkResult.created.length > 20 && <div>…and {bulkResult.created.length - 20} more</div>}</div>}
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={closeBulk} disabled={bulkBusy}>Close</Button>
+            <Button onClick={submitBulk} loading={bulkBusy} disabled={!bulkRows.length}>Import {bulkRows.length || ''} row(s)</Button>
+          </div>
+        </div>
       </Modal>
       <GatePassModal pass={passToShow} onClose={() => setPassToShow(null)} />
       <ConfirmModal open={!!cancelTarget} onClose={() => setCancelTarget(null)} onConfirm={cancel} loading={busy} danger title="Cancel this invitation?" message="The visitor’s OTP and QR pass (if issued) will be immediately invalidated. This cannot be undone." confirmLabel="Cancel invitation" />
@@ -889,12 +1039,12 @@ export function GatePassModal({ pass, onClose }) {
                 <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#52647A]">Company location</span><span className="font-medium text-[#243B5A]">{inv.locationId?.locationName || '—'}</span></p>
                 <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#52647A]">Gate</span><span className="font-medium text-[#243B5A]">{inv.gateId?.gateName || '—'}</span></p>
                 <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#52647A]">Person to meet</span><span className="font-medium text-[#243B5A]">{inv.hostUserId?.fullName || pass.host?.fullName || '—'}</span></p>
-                <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#52647A]">Visit date</span><span className="font-medium text-[#243B5A]">{fmtDate(inv.visitDate)} {inv.expectedArrival}</span></p>
+                <p><span className="block font-mono text-[10px] uppercase tracking-[0.08em] text-[#52647A]">Visit date</span><span className="font-medium text-[#243B5A]">{inv.isMultiDay && inv.visitEndDate ? `${fmtDate(inv.visitDate)} – ${fmtDate(inv.visitEndDate)}` : fmtDate(inv.visitDate)} {inv.expectedArrival}</span></p>
               </div>
               <div className="rounded-md bg-[#F3F6F9] border border-[#DCE5EE] px-5 py-4 text-center">
                 <p className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-[#52647A]">Show this OTP at the gate</p>
                 <p className="mt-1.5 font-mono text-[32px] font-semibold tracking-[0.28em] text-[#243B5A]">{pass.otp}</p>
-                <p className="mt-1 text-[11px] text-[#52647A]">Valid until {fmtDateTime(pass.otpExpiresAt)} · Single use</p>
+                <p className="mt-1 text-[11px] text-[#52647A]">Valid until {fmtDateTime(pass.otpExpiresAt)} · {inv.isMultiDay ? 'Multi-day pass — valid for the full date range' : 'Single use'}</p>
               </div>
             </div>
             <div className="flex flex-col items-center gap-2 justify-center">
@@ -923,8 +1073,18 @@ export function GatePassModal({ pass, onClose }) {
 // ---------------- Create invitation ----------------
 export function CreateInvitationPage() {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const canMultiDay = user?.role === 'company_admin' || isHrOrManager(user?.role);
+  const isMultiDayMode = canMultiDay && searchParams.get('mode') === 'multiday';
+  const setInvitationMode = (multiDay) => {
+    const next = new URLSearchParams(searchParams);
+    if (multiDay) next.set('mode', 'multiday');
+    else next.delete('mode');
+    setSearchParams(next, { replace: true });
+    if (!multiDay) setForm((f) => ({ ...f, visitEndDate: '' }));
+  };
   const [locations, setLocations] = useState([]); const [gates, setGates] = useState([]); const [hosts, setHosts] = useState([]);
-  const [form, setForm] = useState({ visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', vehicleNumber: '', hostUserId: '', locationId: '', gateId: '', department: '', purpose: '', visitDate: todayISO(), expectedArrival: '', expectedDeparture: '', notes: '', approveImmediately: false });
+  const [form, setForm] = useState({ visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', vehicleNumber: '', hostUserId: '', locationId: '', gateId: '', department: '', purpose: '', visitDate: todayISO(), visitEndDate: '', expectedArrival: '', expectedDeparture: '', notes: '', approveImmediately: false });
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [showCreatedPass, setShowCreatedPass] = useState(false);
@@ -955,9 +1115,20 @@ export function CreateInvitationPage() {
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
 
   const submit = async (e) => {
-    e.preventDefault(); setError(''); setBusy(true);
+    e.preventDefault(); setError('');
+    if (isMultiDayMode) {
+      if (!form.visitEndDate) { setError('Select an end date for the multi-day pass.'); return; }
+      const start = new Date(form.visitDate);
+      const end = new Date(form.visitEndDate);
+      if (end <= start) { setError('End date must be after the start date.'); return; }
+      const spanDays = Math.floor((end - start) / (24 * 3600 * 1000)) + 1;
+      if (spanDays > 30) { setError('A multi-day pass can span at most 30 days.'); return; }
+    }
+    setBusy(true);
     try {
-      const { data } = await client.post('/visitors/invitations', form);
+      const payload = { ...form };
+      if (!isMultiDayMode) delete payload.visitEndDate;
+      const { data } = await client.post('/visitors/invitations', payload);
       setResult(data.data);
       setShowCreatedPass(!!data.data.gatePass);
       show(data.data.invitation.approvalStatus === 'approved' ? 'Invitation approved — gate pass issued!' : 'Invitation created. Approval requested from host.');
@@ -976,14 +1147,23 @@ export function CreateInvitationPage() {
       visitorName: '', visitorPhone: '', visitorEmail: '', visitorOrganization: '', vehicleNumber: '',
       hostUserId: isEmployee ? (user?._id || '') : (user?.role === 'company_admin' || isHrOrManager(user?.role) ? (user?._id || '') : ''),
       locationId: f.locationId, gateId: f.gateId,
-      department: user?.department || '', purpose: '', visitDate: todayISO(),
+      department: user?.department || '', purpose: '', visitDate: todayISO(), visitEndDate: '',
       expectedArrival: '', expectedDeparture: '', notes: '', approveImmediately: false,
     }));
   };
 
   return (
     <div className="invitation-page">
-      <PageHeader title="Create Visitor Invitation" subtitle={isEmployee ? 'Pre-register your visitor — their gate pass is issued right away.' : 'Pre-register a visitor. They’ll get a gate pass once approved.'} />
+      <PageHeader
+        title={isMultiDayMode ? 'Create Multi-Day Pass' : 'Create Visitor Invitation'}
+        subtitle={isMultiDayMode ? 'Issue one pass valid across multiple consecutive days (max 30 days).' : (isEmployee ? 'Pre-register your visitor — their gate pass is issued right away.' : 'Pre-register a visitor. They’ll get a gate pass once approved.')}
+        actions={canMultiDay ? (
+          <div className="inline-flex rounded-md border border-[#DCE5EE] bg-[#F3F6F9] p-1">
+            <button type="button" onClick={() => setInvitationMode(false)} className={`rounded px-3 py-1.5 text-[13px] font-medium transition-colors ${!isMultiDayMode ? 'bg-white text-[#243B5A] shadow-sm' : 'text-[#52647A] hover:text-[#243B5A]'}`}>Single-day invitation</button>
+            <button type="button" onClick={() => setInvitationMode(true)} className={`rounded px-3 py-1.5 text-[13px] font-medium transition-colors ${isMultiDayMode ? 'bg-white text-[#243B5A] shadow-sm' : 'text-[#52647A] hover:text-[#243B5A]'}`}>Multi-day pass</button>
+          </div>
+        ) : undefined}
+      />
       {result ? (
         <Card className="p-6 sm:p-8 text-center">
           <CheckCircle2 className="mx-auto h-14 w-14 text-zinc-900" />
@@ -1046,7 +1226,16 @@ export function CreateInvitationPage() {
                     </Field>
                   </>
                 )}
-                <Field label="Visit date" required><Input type="date" required min={todayISO()} value={form.visitDate} onChange={set('visitDate')} /></Field>
+                {isMultiDayMode ? (
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <Field label="Start date" required><Input type="date" required min={todayISO()} value={form.visitDate} onChange={set('visitDate')} /></Field>
+                    <Field label="End date" required hint="Must be after the start date. Max 30 days.">
+                      <Input type="date" required min={form.visitDate || todayISO()} value={form.visitEndDate} onChange={set('visitEndDate')} />
+                    </Field>
+                  </div>
+                ) : (
+                  <Field label="Visit date" required><Input type="date" required min={todayISO()} value={form.visitDate} onChange={set('visitDate')} /></Field>
+                )}
                 <div className="grid grid-cols-2 gap-3">
                   <Field label="Expected arrival"><Input type="time" value={form.expectedArrival} onChange={set('expectedArrival')} /></Field>
                   <Field label="Expected departure"><Input type="time" value={form.expectedDeparture} onChange={set('expectedDeparture')} /></Field>
@@ -1382,7 +1571,7 @@ export function ApprovalsPage() {
                     <p className="text-[#52647A] flex flex-wrap gap-x-3 gap-y-0.5 mt-0.5">
                       <span className="inline-flex items-center gap-1"><Phone className="h-3.5 w-3.5" />{inv.visitorId?.phone}</span>
                       {inv.visitorId?.email && <span className="inline-flex items-center gap-1"><Mail className="h-3.5 w-3.5" />{inv.visitorId.email}</span>}
-                      <span className="inline-flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{fmtDate(inv.visitDate)} {inv.expectedArrival}</span>
+                      <span className="inline-flex items-center gap-1"><CalendarDays className="h-3.5 w-3.5" />{inv.isMultiDay && inv.visitEndDate ? `${fmtDate(inv.visitDate)} – ${fmtDate(inv.visitEndDate)}` : `${fmtDate(inv.visitDate)} ${inv.expectedArrival}`}</span>
                     </p>
                     <p className="text-[#243B5A] mt-1"><span className="text-[#52647A]">Purpose:</span> {inv.purpose || '—'} · <span className="text-[#52647A]">Host:</span> {inv.hostUserId?.fullName} · <span className="text-[#52647A]">Where:</span> {inv.locationId?.locationName} / {inv.gateId?.gateName}</p>
                     {(inv.accompanyingCount > 0 || inv.idProofType || inv.assetsCarried || inv.visitorId?.vehicleNumber) && (

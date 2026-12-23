@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ScanLine, KeyRound, Search, UserCheck, Users, History, LogOut as LogOutIcon, Eye, UserPlus, Camera, CameraOff, CheckCircle2, XCircle, ShieldAlert, Clock, MapPin, DoorOpen, Phone, Building2, Printer, RefreshCw } from 'lucide-react';
+import { Html5Qrcode } from 'html5-qrcode';
+import { ScanLine, KeyRound, Search, UserCheck, Users, History, LogOut as LogOutIcon, Eye, UserPlus, Camera, CameraOff, CheckCircle2, XCircle, ShieldAlert, Clock, MapPin, DoorOpen, Phone, Building2, Printer, RefreshCw, Download } from 'lucide-react';
 import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useSocketEvent } from '../context/SocketContext';
@@ -12,6 +13,28 @@ import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying, 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
   return data.data || [];
+}
+
+function useGuardInstallPrompt() {
+  const [promptEvent, setPromptEvent] = useState(null);
+  useEffect(() => {
+    const onPrompt = (e) => { e.preventDefault(); setPromptEvent(e); };
+    const onInstalled = () => setPromptEvent(null);
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+  const install = useCallback(async () => {
+    if (!promptEvent) return false;
+    promptEvent.prompt();
+    try { await promptEvent.userChoice; } catch { /* ignore */ }
+    setPromptEvent(null);
+    return true;
+  }, [promptEvent]);
+  return { canInstall: !!promptEvent, install };
 }
 
 function printBadgeWindow() {
@@ -119,6 +142,7 @@ export function GuardDashboard() {
   const { gates, gateId, setGateId } = useGuardGates();
   const [data, setData] = useState(null);
   const [entryBusyId, setEntryBusyId] = useState('');
+  const { canInstall, install } = useGuardInstallPrompt();
   const { toast, show } = useToast();
   const load = useCallback(async () => {
     if (!gateId) return;
@@ -152,6 +176,11 @@ export function GuardDashboard() {
           <h1>Welcome, {user?.fullName?.split(' ')[0] || 'Guard'}</h1>
           <p>Verify visitors, manage arrivals and keep your gate moving.</p>
         </div>
+        {canInstall && (
+          <Button type="button" variant="secondary" onClick={install}>
+            <Download className="h-4 w-4" /> Install Guard App
+          </Button>
+        )}
       </div>
       <GateSelector gates={gates} gateId={gateId} onChange={setGateId} />
       <section className="dashboard-hub guard-dashboard-hub" aria-label="Guard workspace pages">
@@ -199,7 +228,7 @@ export function GuardDashboard() {
                           {isWalkIn && <span className="ml-2 rounded bg-[#F3F6F9] border border-[#DCE5EE] px-1.5 py-0.5 text-[10px] font-medium text-[#243B5A]">Walk-in</span>}
                         </span>
                         <span className="block text-xs text-zinc-500">
-                          Meets {inv.hostUserId?.fullName} · {inv.expectedArrival}
+                          Meets {inv.hostUserId?.fullName} · {inv.isMultiDay && inv.visitEndDate ? `${fmtDate(inv.visitDate)} – ${fmtDate(inv.visitEndDate)}` : inv.expectedArrival}
                           {inv.approvalStatus === 'rejected' && inv.rejectionReason ? ` · Reason: ${inv.rejectionReason}` : ''}
                         </span>
                       </span>
@@ -268,7 +297,6 @@ export function GuardVerifyPage() {
   const startScanner = async () => {
     setError(''); setVerified(null); setDone(null);
     try {
-      const { Html5Qrcode } = await import('html5-qrcode');
       const el = document.getElementById('qr-reader');
       if (!el) return;
       await stopScanner();
@@ -318,6 +346,8 @@ export function GuardVerifyPage() {
         location: verifiedContext.location,
         referenceId: verifiedContext.referenceId || data.data.invitation?.referenceId,
         visitDate: verifiedContext.visitDate,
+        visitEndDate: verifiedContext.visitEndDate,
+        isMultiDay: verifiedContext.isMultiDay,
       });
       setVerified(null); setOtp(''); setQrManual('');
       show('Visitor checked in successfully');
@@ -379,7 +409,7 @@ export function GuardVerifyPage() {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13px]">
               <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#52647A]">Person to meet</p><p className="font-medium text-[#243B5A] mt-0.5">{verified.host?.fullName || '—'}</p></div>
-              <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#52647A]">Visit date</p><p className="font-medium text-[#243B5A] mt-0.5">{fmtDate(verified.visitDate)} {verified.expectedArrival}</p></div>
+              <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#52647A]">Visit date</p><p className="font-medium text-[#243B5A] mt-0.5">{verified.isMultiDay && verified.visitEndDate ? `${fmtDate(verified.visitDate)} – ${fmtDate(verified.visitEndDate)} (multi-day)` : fmtDate(verified.visitDate)} {verified.expectedArrival}</p></div>
               <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#52647A]">Location / Gate</p><p className="font-medium text-[#243B5A] mt-0.5">{verified.location?.locationName} / {verified.gate?.gateName}</p></div>
               <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] px-3.5 py-2.5"><p className="text-[10px] font-medium uppercase tracking-[0.06em] text-[#52647A]">Accompanying guests</p><p className="font-medium text-[#243B5A] mt-0.5">{formatAccompanying(verified.accompanyingCount, verified.accompanyingNames, 'None (solo visitor)')}</p></div>
               {(verified.idProofType || verified.idProofLast4) && (
@@ -523,6 +553,86 @@ export function GuardExpectedPage() {
   );
 }
 
+function ScanCheckoutCard({ gateId, onDone, show }) {
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState('');
+  const scannerRef = useRef(null);
+  const regionId = 'guard-scan-checkout-region';
+
+  const stopScanner = async () => {
+    const scanner = scannerRef.current;
+    scannerRef.current = null;
+    if (scanner) {
+      try { await scanner.stop(); } catch {}
+      try { scanner.clear(); } catch {}
+    }
+    setScanning(false);
+  };
+
+  useEffect(() => () => { void stopScanner(); }, []);
+
+  const submit = async (raw) => {
+    const value = String(raw ?? code).trim();
+    if (!value) { show('Enter a QR token or reference ID', 'error'); return; }
+    if (!gateId) { show('Select a gate first', 'error'); return; }
+    setBusy(true);
+    try {
+      const { data } = await client.post('/gate/scan-checkout', { code: value, gateId });
+      show(data.message || `${data?.data?.visitor?.fullName || 'Visitor'} checked out`);
+      setCode('');
+      onDone?.(data.data);
+    } catch (e) {
+      show(apiErrorMessage(e, 'Scan checkout failed'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startScanner = async () => {
+    setScanError('');
+    if (!gateId) { setScanError('Select a gate before scanning.'); return; }
+    if (scanning) { await stopScanner(); return; }
+    try {
+      const scanner = new Html5Qrcode(regionId);
+      scannerRef.current = scanner;
+      setScanning(true);
+      await scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        async (decodedText) => { await stopScanner(); await submit(decodedText); },
+        () => {}
+      );
+    } catch (e) {
+      setScanning(false);
+      scannerRef.current = null;
+      setScanError(e?.message || 'Camera unavailable. Use manual code entry.');
+    }
+  };
+
+  return (
+    <Card className="p-4 sm:p-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h3 className="font-bold text-zinc-900 flex items-center gap-2"><ScanLine className="h-4 w-4 text-[#243B5A]" /> Scan / Quick Check-OUT</h3>
+          <p className="mt-1 text-xs text-zinc-500">Scan a visitor QR or enter a reference ID (e.g. EM-2026-000012) to check an inside visitor out.</p>
+        </div>
+        <Button type="button" variant="secondary" onClick={startScanner}>
+          {scanning ? <><CameraOff className="h-4 w-4" /> Stop camera</> : <><Camera className="h-4 w-4" /> Scan QR</>}
+        </Button>
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_auto]">
+        <Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="Scan QR or type reference ID / token" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }} />
+        <Button onClick={() => submit()} loading={busy} disabled={!gateId}>Check OUT</Button>
+      </div>
+      {scanning && <div id={regionId} className="mt-3 overflow-hidden rounded-lg border border-[#DCE5EE] bg-black/5" />}
+      {!scanning && <div id={regionId} className="hidden" />}
+      {scanError && <p className="mt-2 text-xs text-red-600">{scanError}</p>}
+    </Card>
+  );
+}
+
 export function GuardInsidePage() {
   const { company } = useAuth();
   const { gates, gateId, setGateId, user } = useGuardGates();
@@ -572,6 +682,7 @@ export function GuardInsidePage() {
         )}
       </div>
       <GateSelector gates={gates} gateId={gateId} onChange={setGateId} compact />
+      <ScanCheckoutCard gateId={gateId} onDone={() => load()} show={show} />
       <div className="relative"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" /><Input placeholder="Search inside visitors…" value={search} onChange={(e) => setSearch(e.target.value)} className="!pl-10 !py-3" /></div>
       <Card>
         {items === null ? <Spinner /> : visible.length === 0 ? (
@@ -587,6 +698,9 @@ export function GuardInsidePage() {
                     <p className="font-semibold text-zinc-900 flex flex-wrap items-center gap-1.5">
                       {log.visitorId?.fullName}
                       <span className="font-normal text-zinc-500 text-sm">· meets {log.invitation?.hostUserId?.fullName}</span>
+                      {log.invitation?.isMultiDay && log.invitation?.visitEndDate && (
+                        <span className="rounded border border-[#DCE5EE] bg-[#F3F6F9] px-1.5 py-0.5 text-[10px] font-medium text-[#243B5A]">Multi-day · {fmtDate(log.invitation.visitDate)} – {fmtDate(log.invitation.visitEndDate)}</span>
+                      )}
                       {log.isOverstay && (
                         <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${previousDay ? 'border border-red-200 bg-red-50 text-red-700' : 'border border-amber-200 bg-amber-50 text-amber-800'}`}>
                           {previousDay ? 'Previous day' : 'Overdue'}
@@ -895,9 +1009,16 @@ export function GuardProfilePage() {
   const navigate = useNavigate();
   const handleLogout = async () => { await logout(); navigate('/login'); };
   const gateNames = (user?.assignedGates || []).map((g) => (typeof g === 'object' ? `${g.gateName || ''}` : g)).filter(Boolean);
+  const { canInstall, install } = useGuardInstallPrompt();
   return (
     <div className="space-y-4 max-w-xl mx-auto">
       <h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Profile</h1>
+      {canInstall && (
+        <Card className="p-4 flex items-center justify-between gap-3">
+          <div><p className="font-semibold text-zinc-900">Install EntryMate Guard</p><p className="text-xs text-zinc-500">Add the Guard app to your home screen for quick access.</p></div>
+          <Button type="button" onClick={install}><Download className="h-4 w-4" /> Install Guard App</Button>
+        </Card>
+      )}
       <Card className="p-5">
         <div className="flex items-center gap-4">
           <span className="flex h-14 w-14 items-center justify-center rounded-xl bg-zinc-900 text-white text-lg font-bold">{(user?.fullName || 'User').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>
