@@ -7,7 +7,7 @@ import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useSocketEvent } from '../context/SocketContext';
 import { CompanyRenewalRequests } from '../components/RenewalRequests';
-import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Textarea, Toast, tdCls, thCls, useToast } from '../components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, PhoneInput, Select, Spinner, StatCard, Textarea, Toast, isValidEmail, isValidIndianPhone, phoneDigits, tdCls, thCls, useToast } from '../components/ui';
 import { IN_RUPEE, fmtDate, fmtDateTime, statusLabel, COMPANY_STAFF_ROLES } from '../utils/format';
 import { loadCashfree } from '../utils/cashfree';
 
@@ -43,7 +43,9 @@ export function GatesPage() {
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   const submit = async (e) => {
-    e.preventDefault(); setBusy(true);
+    e.preventDefault();
+    if (!form.gateName.trim()) { show('Please enter a gate name', 'error'); return; }
+    setBusy(true);
     try {
       if (editing) { await client.patch(`/gates/${editing._id}`, form); show('Gate updated'); }
       else { await client.post('/gates', { ...form, ...(office?._id ? { locationId: office._id } : {}) }); show('Gate created (inactive). Activate it from the list — within your plan gate limit.'); }
@@ -112,7 +114,7 @@ export function GatesPage() {
             </Select>
           </Field>
           <Field label="Description"><Textarea value={form.description} onChange={set('description')} placeholder="Primary visitor entrance on Ring Road side…" /></Field>
-          <Field label="Gate contact info"><Input value={form.contactInfo} onChange={set('contactInfo')} placeholder="Security desk: +91 …" /></Field>
+          <Field label="Gate contact info" hint="Optional free-text desk note — not a mobile-number field. Keep any phone inside it as +91 followed by 10 digits."><Input value={form.contactInfo} onChange={set('contactInfo')} placeholder="Security desk: +91 …" maxLength={200} /></Field>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
             <Button type="submit" loading={busy}>{editing ? 'Save changes' : 'Create gate'}</Button>
@@ -161,9 +163,16 @@ export function PeoplePage({ security = false }) {
   const toggleMulti = (key, id) => setForm((f) => ({ ...f, [key]: f[key].includes(id) ? f[key].filter((x) => x !== id) : [...f[key], id] }));
 
   const submit = async (e) => {
-    e.preventDefault(); setBusy(true);
+    e.preventDefault();
+    if (!form.fullName.trim()) { show('Please enter the full name', 'error'); return; }
+    if (form.fullName.trim().length < 2) { show('Full name must be at least 2 characters', 'error'); return; }
+    if (!form.email.trim()) { show('Please enter the email address', 'error'); return; }
+    if (!isValidEmail(form.email)) { show('Enter a valid email address', 'error'); return; }
+    if (!isValidIndianPhone(form.phone)) { show('Enter a valid 10-digit mobile number', 'error'); return; }
+    if (form.password && form.password.length < 8) { show('Password must be at least 8 characters', 'error'); return; }
+    setBusy(true);
     try {
-      const payload = { ...form };
+      const payload = { ...form, phone: `+91${phoneDigits(form.phone)}` };
       if (!payload.password) delete payload.password;
       if (editing) {
         await client.patch(`/users/${editing._id}`, payload);
@@ -232,7 +241,7 @@ export function PeoplePage({ security = false }) {
                     <td className={tdCls}><Badge status={u.status} /></td>
                     <td className={tdCls}>
                       <div className="flex gap-1">
-                        <button onClick={() => { setEditing(u); setForm({ fullName: u.fullName, email: u.email, phone: u.phone || '', role: u.role, employeeId: u.employeeId || '', department: u.department || '', designation: u.designation || '', password: '', assignedGates: (u.assignedGates || []).map((x) => x._id || x), canInviteVisitors: u.canInviteVisitors !== false }); setOpen(true); }} className="rounded-lg bg-zinc-100 p-2 text-zinc-600 hover:bg-zinc-200" title="Edit"><Pencil className="h-4 w-4" /></button>
+                        <button onClick={() => { setEditing(u); setForm({ fullName: u.fullName, email: u.email, phone: phoneDigits(u.phone || ''), role: u.role, employeeId: u.employeeId || '', department: u.department || '', designation: u.designation || '', password: '', assignedGates: (u.assignedGates || []).map((x) => x._id || x), canInviteVisitors: u.canInviteVisitors !== false }); setOpen(true); }} className="rounded-lg bg-zinc-100 p-2 text-zinc-600 hover:bg-zinc-200" title="Edit"><Pencil className="h-4 w-4" /></button>
                         {me?._id !== u._id && <button onClick={() => toggleStatus(u)} className={`rounded-md border border-[#DCE5EE] bg-white p-1.5 transition-colors ${u.status === 'suspended' ? 'text-[#243B5A] hover:bg-[#F3F6F9]' : 'text-[#991B1B] hover:bg-red-50'}`} title={u.status === 'suspended' ? 'Reactivate' : 'Suspend (revokes access immediately)'}><Power className="h-3.5 w-3.5" /></button>}
                       </div>
                     </td>
@@ -245,11 +254,11 @@ export function PeoplePage({ security = false }) {
       </Card>
 
       <Modal open={open} onClose={() => setOpen(false)} title={editing ? `Edit — ${editing.fullName}` : security ? 'Add Security Staff' : 'Add Employee'} wide>
-        <form onSubmit={submit} className="space-y-4">
+        <form onSubmit={submit} noValidate className="space-y-4">
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Full name" required><Input required value={form.fullName} onChange={set('fullName')} /></Field>
             <Field label="Email" required><Input type="email" required value={form.email} onChange={set('email')} disabled={!!editing} /></Field>
-            <Field label="Phone"><Input value={form.phone} onChange={set('phone')} placeholder="+91 …" /></Field>
+            <Field label="Phone" required><PhoneInput required value={form.phone} onChange={set('phone')} /></Field>
             <Field label="Role" required>
               <Select value={form.role} onChange={set('role')}>
                 {roleOptions.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -258,13 +267,21 @@ export function PeoplePage({ security = false }) {
             <Field label="Employee ID"><Input value={form.employeeId} onChange={set('employeeId')} placeholder="EMP-010" /></Field>
             <Field label="Department"><Input value={form.department} onChange={set('department')} placeholder="Engineering" list="emp-depts" /><datalist id="emp-depts">{['Engineering', 'Human Resources', 'Sales', 'Finance', 'Operations', 'Security', 'Marketing'].map((d) => <option key={d} value={d} />)}</datalist></Field>
             <Field label="Designation"><Input value={form.designation} onChange={set('designation')} placeholder="Senior Engineer" /></Field>
-            <Field label={editing ? 'New password (leave blank to keep)' : 'Password (leave blank to email activation link)'}><Input type="password" autoComplete="new-password" value={form.password} onChange={set('password')} placeholder={editing ? '••••••••' : 'Leave blank to send invite link'} /></Field>
+            <Field label={editing ? 'New password (leave blank to keep)' : 'Password (leave blank to email activation link)'} hint="If entered, at least 8 characters">
+              <Input type="password" minLength={8} autoComplete="new-password" value={form.password} onChange={set('password')} placeholder={editing ? '••••••••' : 'Leave blank to send invite link'} />
+              {form.password && form.password.length < 8 && <span className="mt-1 block text-[11px] font-medium text-[#991B1B]">Password must be at least 8 characters</span>}
+            </Field>
           </div>
           {!security && (
             <label className="flex items-center gap-3 rounded-xl bg-zinc-50 px-4 py-3 cursor-pointer">
               <input type="checkbox" checked={form.canInviteVisitors} onChange={set('canInviteVisitors')} className="h-4 w-4 accent-[#243B5A]" />
               <span className="text-sm"><b>Can create visitor invitations &amp; registration links</b></span>
             </label>
+          )}
+          {security && form.role === 'security_guard' && !form.assignedGates.length && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-[12px] font-medium text-amber-900">
+              Warning: no gates assigned. This guard will not be able to operate any gate until at least one gate is assigned below.
+            </div>
           )}
           {security && (
             <div>
@@ -721,7 +738,7 @@ export function CompanySettingsPage() {
 
   useEffect(() => {
     if (company) setForm({
-      companyName: company.companyName || '', phone: company.phone || '', email: company.email || '',
+      companyName: company.companyName || '', phone: phoneDigits(company.phone || ''), email: company.email || '',
       address: company.address || '', city: company.city || '', state: company.state || '', postalCode: company.postalCode || '', gstin: company.gstin || '', timezone: company.timezone || 'Asia/Kolkata',
       settings: { passValidityHours: 12, otpExpiryMinutes: 30, strictGateOnly: true, allowAlternateGates: false, supervisorCanAuthorizeAlternate: false, walkInAutoApprove: false, employeesCanInvite: true, dataRetentionDays: 365, ...(company.settings || {}) },
     });
@@ -731,10 +748,23 @@ export function CompanySettingsPage() {
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const setSetting = (k) => (e) => setForm({ ...form, settings: { ...form.settings, [k]: e.target.type === 'checkbox' ? e.target.checked : Number(e.target.value) } });
 
+  const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
   const save = async (e) => {
-    e.preventDefault(); setBusy(true);
+    e.preventDefault();
+    if (!form.companyName.trim()) { show('Please enter the company / office name', 'error'); return; }
+    if (form.companyName.trim().length < 2) { show('Company name must be at least 2 characters', 'error'); return; }
+    if (form.email && !isValidEmail(form.email)) { show('Enter a valid email address', 'error'); return; }
+    if (!isValidIndianPhone(form.phone)) { show('Enter a valid 10-digit mobile number', 'error'); return; }
+    if (form.postalCode && !/^\d{6}$/.test(form.postalCode)) { show('Postal code must be a 6-digit PIN code', 'error'); return; }
+    if (form.gstin && !GSTIN_RE.test(form.gstin.toUpperCase())) { show('Enter a valid 15-character GSTIN (e.g. 24ABCDE1234F1Z5)', 'error'); return; }
+    const s = form.settings || {};
+    if (!Number.isFinite(s.otpExpiryMinutes) || s.otpExpiryMinutes < 1 || s.otpExpiryMinutes > 1440) { show('OTP validity must be between 1 and 1440 minutes', 'error'); return; }
+    if (!Number.isFinite(s.passValidityHours) || s.passValidityHours < 1 || s.passValidityHours > 720) { show('Pass validity must be between 1 and 720 hours', 'error'); return; }
+    if (!Number.isFinite(s.dataRetentionDays) || s.dataRetentionDays < 30) { show('Data retention must be at least 30 days', 'error'); return; }
+    setBusy(true);
     try {
-      const { data } = await client.patch('/companies/me', form);
+      const payload = { ...form, phone: `+91${phoneDigits(form.phone)}`, gstin: (form.gstin || '').toUpperCase() };
+      const { data } = await client.patch('/companies/me', payload);
       setCompany(data.data); show('Office & company settings saved');
     } catch (err) { show(apiErrorMessage(err), 'error'); }
     finally { setBusy(false); }
@@ -771,30 +801,45 @@ export function CompanySettingsPage() {
   return (
     <div className="max-w-4xl">
       <PageHeader title="Office & Company Settings" subtitle="Office profile, pass & OTP policy, gate rules and notifications." actions={<div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={() => loadMailLogs()}><Eye className="h-4 w-4" /> Email Delivery Log</Button><Button variant="secondary" onClick={loadAudit}><Eye className="h-4 w-4" /> View Audit Log</Button></div>} />
-      <form onSubmit={save} className="space-y-4">
+      <form onSubmit={save} noValidate className="space-y-4">
         <Card className="p-5 sm:p-6">
           <h3 className="font-bold text-zinc-900 flex items-center gap-2"><Building2 className="h-5 w-5 text-zinc-900" /> Company &amp; office profile</h3>
           <div className="mt-4 grid sm:grid-cols-2 gap-4">
             <Field label="Company / Office name" required><Input required value={form.companyName} onChange={set('companyName')} /></Field>
             <Field label="Timezone"><Input value={form.timezone} onChange={set('timezone')} /></Field>
             <Field label="Email"><Input type="email" value={form.email} onChange={set('email')} /></Field>
-            <Field label="Phone"><Input value={form.phone} onChange={set('phone')} /></Field>
+            <Field label="Phone" required><PhoneInput required value={form.phone} onChange={set('phone')} /></Field>
             <div className="sm:col-span-2"><Field label="Office address"><Textarea value={form.address} onChange={set('address')} rows={2} /></Field></div>
             <Field label="City"><Input value={form.city} onChange={set('city')} /></Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="State"><Input value={form.state} onChange={set('state')} /></Field>
-              <Field label="Postal code"><Input value={form.postalCode} onChange={set('postalCode')} /></Field>
+              <Field label="Postal code" hint="6-digit PIN">
+                <Input value={form.postalCode} inputMode="numeric" maxLength={6} onChange={(e) => setForm({ ...form, postalCode: e.target.value.replace(/\D/g, '').slice(0, 6) })} />
+                {form.postalCode && !/^\d{6}$/.test(form.postalCode) && <span className="mt-1 block text-[11px] font-medium text-[#991B1B]">Postal code must be a 6-digit PIN code</span>}
+              </Field>
             </div>
-            <Field label="GSTIN (optional)" hint="Printed on your GST tax invoices"><Input value={form.gstin} onChange={set('gstin')} placeholder="e.g. 24ABCDE1234F1Z5" /></Field>
+            <Field label="GSTIN (optional)" hint="Printed on your GST tax invoices — 15 characters">
+              <Input value={form.gstin} maxLength={15} onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 15) })} placeholder="e.g. 24ABCDE1234F1Z5" />
+              {form.gstin && !GSTIN_RE.test(form.gstin.toUpperCase()) && <span className="mt-1 block text-[11px] font-medium text-[#991B1B]">Enter a valid 15-character GSTIN (e.g. 24ABCDE1234F1Z5)</span>}
+            </Field>
           </div>
         </Card>
 
         <Card className="p-5 sm:p-6">
           <h3 className="font-bold text-zinc-900 flex items-center gap-2"><KeyRound className="h-5 w-5 text-zinc-900" /> Gate pass &amp; OTP policy</h3>
           <div className="mt-4 grid sm:grid-cols-3 gap-4">
-            <Field label="OTP validity (minutes)"><Input type="number" min="1" max="1440" value={form.settings.otpExpiryMinutes} onChange={setSetting('otpExpiryMinutes')} /></Field>
-            <Field label="Pass validity (hours)"><Input type="number" min="1" max="720" value={form.settings.passValidityHours} onChange={setSetting('passValidityHours')} /></Field>
-            <Field label="Data retention (days)"><Input type="number" min="30" value={form.settings.dataRetentionDays} onChange={setSetting('dataRetentionDays')} /></Field>
+            <Field label="OTP validity (minutes)" hint="1–1440">
+              <Input type="number" min="1" max="1440" value={form.settings.otpExpiryMinutes} onChange={setSetting('otpExpiryMinutes')} />
+              {(!Number.isFinite(form.settings.otpExpiryMinutes) || form.settings.otpExpiryMinutes < 1 || form.settings.otpExpiryMinutes > 1440) && <span className="mt-1 block text-[11px] font-medium text-[#991B1B]">OTP validity must be between 1 and 1440 minutes</span>}
+            </Field>
+            <Field label="Pass validity (hours)" hint="1–720">
+              <Input type="number" min="1" max="720" value={form.settings.passValidityHours} onChange={setSetting('passValidityHours')} />
+              {(!Number.isFinite(form.settings.passValidityHours) || form.settings.passValidityHours < 1 || form.settings.passValidityHours > 720) && <span className="mt-1 block text-[11px] font-medium text-[#991B1B]">Pass validity must be between 1 and 720 hours</span>}
+            </Field>
+            <Field label="Data retention (days)" hint="Minimum 30">
+              <Input type="number" min="30" value={form.settings.dataRetentionDays} onChange={setSetting('dataRetentionDays')} />
+              {(!Number.isFinite(form.settings.dataRetentionDays) || form.settings.dataRetentionDays < 30) && <span className="mt-1 block text-[11px] font-medium text-[#991B1B]">Data retention must be at least 30 days</span>}
+            </Field>
           </div>
           <p className="mt-2 text-xs text-zinc-500">OTP is sent at approval time. If a visitor arrives after the OTP expires, a host/HR can reissue a fresh pass from Visitors — the old OTP stops working.</p>
         </Card>

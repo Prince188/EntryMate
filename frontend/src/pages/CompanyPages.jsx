@@ -12,7 +12,7 @@ import { useSocketEvent } from '../context/SocketContext';
 import { companyDestinations } from '../components/companyDestinations';
 import AnimatedNumber from '../components/AnimatedNumber';
 import LinkDetailsModal from '../components/LinkDetailsModal';
-import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Textarea, Toast, inputCls, tdCls, thCls, useToast } from '../components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, PhoneInput, Select, Spinner, StatCard, Textarea, Toast, inputCls, isValidEmail, isValidIndianPhone, phoneDigits, tdCls, thCls, useToast } from '../components/ui';
 import { IN_RUPEE, fmtDate, fmtDateTime, durationMins, todayISO, statusLabel, formatIdProof, formatAccompanying, COMPANY_STAFF_ROLES, isHrOrManager } from '../utils/format';
 
 async function fetchAll(url, params = {}) {
@@ -742,6 +742,12 @@ export function VisitorsPage() {
   const submitReschedule = async (e) => {
     e.preventDefault();
     if (!rescheduleTarget) return;
+    if (!rescheduleForm.visitDate) { show('Please select a visit date', 'error'); return; }
+    if (rescheduleForm.visitDate < todayISO()) { show('Visit date cannot be in the past', 'error'); return; }
+    const isMulti = rescheduleForm.visitEndDate && rescheduleForm.visitEndDate > rescheduleForm.visitDate;
+    if (!isMulti && rescheduleForm.expectedArrival && rescheduleForm.expectedDeparture && rescheduleForm.expectedDeparture <= rescheduleForm.expectedArrival) {
+      show('Expected departure time must be after expected arrival time', 'error'); return;
+    }
     setBusy(true);
     try {
       const payload = { ...rescheduleForm };
@@ -954,7 +960,7 @@ export function VisitorsPage() {
             </p>
             <div className="grid sm:grid-cols-2 gap-3">
               <Field label="Visit date">
-                <Input type="date" required value={rescheduleForm.visitDate} onChange={(e) => setRescheduleForm((f) => ({ ...f, visitDate: e.target.value }))} />
+                <Input type="date" required min={todayISO()} value={rescheduleForm.visitDate} onChange={(e) => setRescheduleForm((f) => ({ ...f, visitDate: e.target.value }))} />
               </Field>
               {canBulk && (
                 <Field label="End date (optional — multi-day)" hint="Leave empty for a single-day visit. Max 30 days.">
@@ -983,7 +989,7 @@ export function VisitorsPage() {
       </Modal>
       <Modal open={bulkOpen && canBulk} onClose={closeBulk} title="Bulk CSV Import" wide>
         <div className="space-y-4">
-          <p className="text-sm text-zinc-600">Upload a CSV (max 100 rows). Required columns: <span className="font-mono">visitorName, visitorPhone, visitDate, hostEmail</span> (or hostUserId). Optional: visitorEmail, visitorOrganization, purpose, visitEndDate, expectedArrival, expectedDeparture, gateName/gateId, department, vehicleNumber.</p>
+          <p className="text-sm text-zinc-600">Upload a CSV (max 100 rows). Required columns: <span className="font-mono">visitorName, visitorPhone, visitDate, hostEmail</span> (or hostUserId). Optional: visitorEmail, visitorOrganization, purpose, visitEndDate, expectedArrival, expectedDeparture, gateName/gateId, department, vehicleNumber. <b>visitorPhone</b> must be a valid 10-digit Indian mobile number (e.g. <span className="font-mono">9876543210</span> or <span className="font-mono">+919876543210</span>) — letters are not allowed. Rows that fail this are reported row-by-row below.</p>
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={downloadBulkTemplate}><Download className="h-4 w-4" /> Download template</Button>
             <label className="inline-flex items-center gap-2 rounded-md border border-[#DCE5EE] bg-white px-3 py-2 text-sm font-medium text-[#243B5A] hover:bg-[#F3F6F9] cursor-pointer">
@@ -1128,6 +1134,16 @@ export function CreateInvitationPage() {
 
   const submit = async (e) => {
     e.preventDefault(); setError('');
+    if (!isValidIndianPhone(form.visitorPhone)) { setError('Enter a valid 10-digit mobile number'); return; }
+    if (!form.visitorName.trim()) { setError('Please enter the visitor full name'); return; }
+    if (form.visitorEmail.trim() && !isValidEmail(form.visitorEmail)) { setError('Enter a valid email address'); return; }
+    if (!form.gateId) { setError('Please select a permitted entry gate'); return; }
+    if (!isEmployee && !form.hostUserId) { setError('Please select a person to meet (host)'); return; }
+    if (!form.visitDate) { setError('Please select a visit date'); return; }
+    if (form.visitDate < todayISO()) { setError('Visit date cannot be in the past'); return; }
+    if (!isMultiDayMode && form.expectedArrival && form.expectedDeparture && form.expectedDeparture <= form.expectedArrival) {
+      setError('Expected departure time must be after expected arrival time'); return;
+    }
     if (isMultiDayMode) {
       if (!form.visitEndDate) { setError('Select an end date for the multi-day pass.'); return; }
       const start = new Date(form.visitDate);
@@ -1138,7 +1154,7 @@ export function CreateInvitationPage() {
     }
     setBusy(true);
     try {
-      const payload = { ...form, approveImmediately: true };
+      const payload = { ...form, visitorPhone: `+91${phoneDigits(form.visitorPhone)}`, approveImmediately: true };
       if (!isMultiDayMode) delete payload.visitEndDate;
       const { data } = await client.post('/visitors/invitations', payload);
       setResult(data.data);
@@ -1194,14 +1210,14 @@ export function CreateInvitationPage() {
         </Card>
       ) : (
         <Card className="invitation-form-card p-5 sm:p-6">
-          <form onSubmit={submit} className="space-y-5">
+          <form onSubmit={submit} noValidate className="space-y-5">
             {error && <div className="rounded-md bg-red-50 border border-red-200 px-4 py-3 text-[13px] font-medium text-[#991B1B]">{error}</div>}
             {!activeGates.length && <div className="rounded-md bg-[#F3F6F9] border border-[#DCE5EE] px-4 py-3 text-[13px] text-[#243B5A]">No active gate yet. <Link className="font-semibold underline" to="/app/gates">Create &amp; activate a gate</Link> first (within your plan limit).</div>}
             <div>
               <h4 className="text-sm font-bold text-zinc-900 mb-3">Visitor details</h4>
               <div className="grid sm:grid-cols-2 gap-4">
                 <Field label="Full name" required><Input required value={form.visitorName} onChange={set('visitorName')} placeholder="Neha Sharma" /></Field>
-                <Field label="Mobile number" required><Input required value={form.visitorPhone} onChange={set('visitorPhone')} placeholder="+91 …" /></Field>
+                <Field label="Mobile number" required><PhoneInput required value={form.visitorPhone} onChange={set('visitorPhone')} /></Field>
                 <Field label="Email"><Input type="email" value={form.visitorEmail} onChange={set('visitorEmail')} placeholder="visitor@example.com" /></Field>
                 <Field label="Organization"><Input value={form.visitorOrganization} onChange={set('visitorOrganization')} placeholder="ClientCorp Solutions" /></Field>
                 <Field label="Vehicle number"><Input value={form.vehicleNumber} onChange={set('vehicleNumber')} placeholder="GJ 05 AB 1234" /></Field>
@@ -1321,7 +1337,11 @@ export function RegistrationLinksPage() {
   const isEmployee = user?.role === 'employee';
 
   const create = async (e) => {
-    e.preventDefault(); setBusy(true);
+    e.preventDefault();
+    if (!isEmployee && !form.assignedApprover) { show('Please select an assigned approver', 'error'); return; }
+    if (!Number.isInteger(form.expiresInDays) || form.expiresInDays < 1 || form.expiresInDays > 90) { show('Link expiry must be between 1 and 90 days', 'error'); return; }
+    if (!Number.isInteger(form.maxSubmissions) || form.maxSubmissions < 1 || form.maxSubmissions > 1000) { show('Max submissions must be between 1 and 1000', 'error'); return; }
+    setBusy(true);
     try {
       const payload = isEmployee
         ? { ...form, assignedApprover: user._id, hostUserId: user._id, department: user.department || '' }

@@ -4,7 +4,7 @@ import client, { apiErrorMessage } from '../api/client';
 import { useSocketEvent } from '../context/SocketContext';
 import { PlatformRenewalRequests } from '../components/RenewalRequests';
 import PlatformDashboard from '../components/PlatformDashboard';
-import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, TableWrap, Textarea, Toast, tdCls, thCls, useToast } from '../components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, PhoneInput, Select, Spinner, StatCard, TableWrap, Textarea, Toast, isValidEmail, isValidIndianPhone, phoneDigits, tdCls, thCls, useToast } from '../components/ui';
 import { IN_RUPEE, fmtDate, fmtDateTime, statusLabel } from '../utils/format';
 
 export function SuperDashboard() {
@@ -57,9 +57,21 @@ export function SuperCompaniesPage() {
     catch (e) { show(apiErrorMessage(e), 'error'); }
   };
   const createCompany = async (e) => {
-    e.preventDefault(); setBusy(true);
+    e.preventDefault();
+    if (!createForm.companyName.trim()) { show('Please enter the company name', 'error'); return; }
+    if (createForm.companyName.trim().length < 2) { show('Company name must be at least 2 characters', 'error'); return; }
+    if (!createForm.companyEmail.trim()) { show('Please enter the company email', 'error'); return; }
+    if (!isValidEmail(createForm.companyEmail)) { show('Enter a valid email address for the company email', 'error'); return; }
+    if (!createForm.adminName.trim()) { show('Please enter the owner full name', 'error'); return; }
+    if (!createForm.adminEmail.trim()) { show('Please enter the owner work email', 'error'); return; }
+    if (!isValidEmail(createForm.adminEmail)) { show('Enter a valid email address for the owner email', 'error'); return; }
+    if (!createForm.password) { show('Please enter an initial password', 'error'); return; }
+    if (!isValidIndianPhone(createForm.phone)) { show('Company phone: Enter a valid 10-digit mobile number', 'error'); return; }
+    if (!isValidIndianPhone(createForm.adminPhone)) { show('Owner phone: Enter a valid 10-digit mobile number', 'error'); return; }
+    if (createForm.password.length < 8) { show('Password must be at least 8 characters', 'error'); return; }
+    setBusy(true);
     try {
-      await client.post('/admin/companies', createForm);
+      await client.post('/admin/companies', { ...createForm, phone: `+91${phoneDigits(createForm.phone)}`, adminPhone: `+91${phoneDigits(createForm.adminPhone)}` });
       show(`Company & office "${createForm.companyName}" created and owner invitation sent.`);
       setCreateOpen(false);
       setCreateForm(emptyCreate);
@@ -68,9 +80,14 @@ export function SuperCompaniesPage() {
     finally { setBusy(false); }
   };
   const saveEdit = async (e) => {
-    e.preventDefault(); if (!editTarget) return; setBusy(true);
+    e.preventDefault(); if (!editTarget) return;
+    if (!editForm.companyName.trim()) { show('Please enter the company name', 'error'); return; }
+    if (!editForm.email.trim()) { show('Please enter the company email', 'error'); return; }
+    if (!isValidEmail(editForm.email)) { show('Enter a valid email address', 'error'); return; }
+    if (!isValidIndianPhone(editForm.phone)) { show('Enter a valid 10-digit mobile number', 'error'); return; }
+    setBusy(true);
     try {
-      await client.patch(`/admin/companies/${editTarget._id}`, editForm);
+      await client.patch(`/admin/companies/${editTarget._id}`, { ...editForm, phone: `+91${phoneDigits(editForm.phone)}` });
       show('Company updated');
       setEditTarget(null);
       load();
@@ -117,7 +134,7 @@ export function SuperCompaniesPage() {
                     <td className={tdCls}>
                       <div className="flex gap-1.5">
                         <button onClick={() => view(c._id)} className="rounded-md border border-[#DCE5EE] bg-white p-1.5 text-[#243B5A] hover:bg-[#F3F6F9] transition-colors" title="View company"><Eye className="h-3.5 w-3.5" /></button>
-                        <button onClick={() => { setEditTarget(c); setEditForm({ companyName: c.companyName || '', email: c.email || '', phone: c.phone || '', city: c.city || '', address: c.address || '', state: c.state || '', postalCode: c.postalCode || '' }); }} className="rounded-md border border-[#DCE5EE] bg-white p-1.5 text-[#243B5A] hover:bg-[#F3F6F9] transition-colors" title="Edit company"><Pencil className="h-3.5 w-3.5" /></button>
+                        <button onClick={() => { setEditTarget(c); setEditForm({ companyName: c.companyName || '', email: c.email || '', phone: phoneDigits(c.phone || ''), city: c.city || '', address: c.address || '', state: c.state || '', postalCode: c.postalCode || '' }); }} className="rounded-md border border-[#DCE5EE] bg-white p-1.5 text-[#243B5A] hover:bg-[#F3F6F9] transition-colors" title="Edit company"><Pencil className="h-3.5 w-3.5" /></button>
                         <button onClick={() => setToggleTarget(c)} className={`rounded-md border border-[#DCE5EE] bg-white p-1.5 transition-colors ${c.status === 'active' ? 'text-[#991B1B] hover:bg-red-50' : 'text-[#243B5A] hover:bg-[#F3F6F9]'}`} title={c.status === 'active' ? 'Suspend company' : 'Reactivate company'}><Power className="h-3.5 w-3.5" /></button>
                       </div>
                     </td>
@@ -130,14 +147,14 @@ export function SuperCompaniesPage() {
       </Card>
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Company & Office Workspace" wide>
-        <form onSubmit={createCompany} className="space-y-5">
+        <form onSubmit={createCompany} noValidate className="space-y-5">
           <div>
             <p className="text-xs font-bold uppercase tracking-wide text-zinc-500 mb-3">Company &amp; office details</p>
             <div className="grid sm:grid-cols-2 gap-3">
               <Field label="Company name" required><Input required value={createForm.companyName} onChange={setCF('companyName')} placeholder="ABC Technologies" /></Field>
               <Field label="Company email" required><Input type="email" required value={createForm.companyEmail} onChange={setCF('companyEmail')} placeholder="admin@abctech.in" /></Field>
               <Field label="City"><Input value={createForm.city} onChange={setCF('city')} placeholder="Surat" /></Field>
-              <Field label="Phone"><Input value={createForm.phone} onChange={setCF('phone')} placeholder="+91 …" /></Field>
+              <Field label="Phone" required><PhoneInput required value={createForm.phone} onChange={setCF('phone')} /></Field>
               <div className="sm:col-span-2"><Field label="Office address"><Input value={createForm.address} onChange={setCF('address')} placeholder="C-501, Millennium Business Hub, Ring Road" /></Field></div>
               <Field label="Subscription plan">
                 <Select value={createForm.planSlug} onChange={setCF('planSlug')}>
@@ -160,7 +177,7 @@ export function SuperCompaniesPage() {
             <div className="grid sm:grid-cols-2 gap-3">
               <Field label="Full name" required><Input required value={createForm.adminName} onChange={setCF('adminName')} placeholder="John Doe" /></Field>
               <Field label="Work email" required><Input type="email" required value={createForm.adminEmail} onChange={setCF('adminEmail')} placeholder="john@abctech.in" /></Field>
-              <Field label="Phone"><Input value={createForm.adminPhone} onChange={setCF('adminPhone')} placeholder="+91 …" /></Field>
+              <Field label="Phone" required><PhoneInput required value={createForm.adminPhone} onChange={setCF('adminPhone')} /></Field>
               <Field label="Initial password" required hint="Min 8 chars — activation link is emailed (password is never emailed)"><Input type="password" required minLength={8} value={createForm.password} onChange={setCF('password')} placeholder="••••••••" autoComplete="new-password" /></Field>
             </div>
           </div>
@@ -172,11 +189,11 @@ export function SuperCompaniesPage() {
       </Modal>
 
       <Modal open={!!editTarget} onClose={() => setEditTarget(null)} title={`Edit — ${editTarget?.companyName}`}>
-        <form onSubmit={saveEdit} className="space-y-3">
+        <form onSubmit={saveEdit} noValidate className="space-y-3">
           <Field label="Company name" required><Input required value={editForm.companyName} onChange={setEF('companyName')} /></Field>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Company email" required><Input type="email" required value={editForm.email} onChange={setEF('email')} /></Field>
-            <Field label="Phone"><Input value={editForm.phone} onChange={setEF('phone')} /></Field>
+            <Field label="Phone" required><PhoneInput required value={editForm.phone} onChange={setEF('phone')} /></Field>
             <Field label="City"><Input value={editForm.city} onChange={setEF('city')} /></Field>
             <Field label="State"><Input value={editForm.state} onChange={setEF('state')} /></Field>
           </div>

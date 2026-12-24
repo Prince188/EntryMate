@@ -43,7 +43,7 @@ const registerCompany = asyncHandler(async (req, res) => {
   throw new ApiError(403, 'Public company registration is disabled. Please contact EntryMate Super Admin to onboard your company.', 'PUBLIC_REGISTRATION_DISABLED');
 });
 
-const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
+const loginSchema = z.object({ email: z.string({ required_error: 'Email is required' }).trim().email('Enter a valid email address'), password: z.string({ required_error: 'Password is required' }).min(1, 'Password is required') });
 
 const login = asyncHandler(async (req, res) => {
   const { email, password } = loginSchema.parse(req.body);
@@ -94,7 +94,7 @@ const logout = asyncHandler(async (req, res) => {
 });
 
 const forgotPassword = asyncHandler(async (req, res) => {
-  const { email } = z.object({ email: z.string().email() }).parse(req.body);
+  const { email } = z.object({ email: z.string({ required_error: 'Email is required' }).trim().email('Enter a valid email address') }).parse(req.body);
   const user = await User.findOne({ email: email.toLowerCase() });
   // Always respond the same way to avoid account enumeration
   if (user) {
@@ -114,7 +114,9 @@ const forgotPassword = asyncHandler(async (req, res) => {
 
 const resetPassword = asyncHandler(async (req, res) => {
   const { email, token, password } = z.object({
-    email: z.string().email(), token: z.string().min(10), password: z.string().min(8),
+    email: z.string({ required_error: 'Email is required' }).trim().email('Enter a valid email address'),
+    token: z.string({ required_error: 'Reset token is missing. Open the link from your email.' }).min(10, 'Reset token is invalid. Request a new reset link.'),
+    password: z.string({ required_error: 'Password is required' }).min(8, 'Password must be at least 8 characters'),
   }).parse(req.body);
   const hash = sha256(token);
   const user = await User.findOne({
@@ -141,7 +143,7 @@ const resetPassword = asyncHandler(async (req, res) => {
 });
 
 const verifyActivationToken = asyncHandler(async (req, res) => {
-  const { email, token } = z.object({ email: z.string().email(), token: z.string().min(10) }).parse(req.query);
+  const { email, token } = z.object({ email: z.string({ required_error: 'Email is required' }).trim().email('Enter a valid email address'), token: z.string({ required_error: 'Activation token is missing. Open the link from your email.' }).min(10, 'Activation token is invalid. Request a new activation link.') }).parse(req.query);
   const user = await User.findOne({ email: email.toLowerCase(), activationTokenHash: sha256(token) })
     .populate('companyId', 'companyName');
   if (!user || !user.activationTokenExpires || user.activationTokenExpires < new Date()) {
@@ -161,7 +163,9 @@ const verifyActivationToken = asyncHandler(async (req, res) => {
 
 const activateAccount = asyncHandler(async (req, res) => {
   const { email, token, password } = z.object({
-    email: z.string().email(), token: z.string().min(10), password: z.string().min(8, 'Password must be at least 8 characters'),
+    email: z.string({ required_error: 'Email is required' }).trim().email('Enter a valid email address'),
+    token: z.string({ required_error: 'Activation token is missing. Open the link from your email.' }).min(10, 'Activation token is invalid. Request a new activation link.'),
+    password: z.string({ required_error: 'Password is required' }).min(8, 'Password must be at least 8 characters'),
   }).parse(req.body);
   const user = await User.findOne({ email: email.toLowerCase(), activationTokenHash: sha256(token) });
   if (!user || !user.activationTokenExpires || user.activationTokenExpires < new Date()) {

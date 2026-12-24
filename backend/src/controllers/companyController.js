@@ -6,7 +6,7 @@ const { Location, Gate, GATE_TYPES } = require('../models/LocationGate');
 const { VisitorInvitation, VisitorLog } = require('../models/Visitor');
 const { SubscriptionPlan, Invoice } = require('../models/Subscription');
 const { AuditLog } = require('../models/AuditNotification');
-const { ApiError, asyncHandler, audit, paginate, sendList, startOfDay, endOfDay, randomToken, sha256 } = require('../utils/helpers');
+const { ApiError, asyncHandler, audit, paginate, sendList, startOfDay, endOfDay, randomToken, sha256, optionalPhoneSchema, updatePhoneSchema, optionalPostalCodeSchema, updatePostalCodeSchema, updateGstinSchema } = require('../utils/helpers');
 const { usageSummary, assertCanActivateLocation, assertCanActivateGate, assertCanAddUser, applyPlan } = require('../services/subscriptionService');
 const { sendEmail } = require('../services/notificationService');
 const { emitToRooms, emitCompanyAdmins } = require('../services/realtimeService');
@@ -53,15 +53,17 @@ const getMyCompany = asyncHandler(async (req, res) => {
 
 const updateMyCompany = asyncHandler(async (req, res) => {
   const data = z.object({
-    companyName: z.string().min(2).optional(), phone: z.string().optional(), email: z.string().email().optional(),
-    address: z.string().optional(), city: z.string().optional(), state: z.string().optional(), postalCode: z.string().optional(),
-    gstin: z.string().optional(), logo: z.string().optional(), timezone: z.string().optional(),
+    companyName: z.string().trim().min(2, 'Company name must be at least 2 characters').optional(),
+    phone: updatePhoneSchema(), email: z.string().trim().email('Enter a valid email address').optional(),
+    address: z.string().optional(), city: z.string().optional(), state: z.string().optional(),
+    postalCode: updatePostalCodeSchema(),
+    gstin: updateGstinSchema(), logo: z.string().optional(), timezone: z.string().optional(),
     settings: z.object({
-      passValidityHours: z.number().min(1).max(720).optional(),
-      otpExpiryMinutes: z.number().min(1).max(1440).optional(),
+      passValidityHours: z.number({ invalid_type: 'Pass validity must be a number of hours' }).min(1, 'Pass validity must be at least 1 hour').max(720, 'Pass validity cannot be more than 720 hours').optional(),
+      otpExpiryMinutes: z.number({ invalid_type: 'OTP validity must be a number of minutes' }).min(1, 'OTP validity must be at least 1 minute').max(1440, 'OTP validity cannot be more than 1440 minutes').optional(),
       strictGateOnly: z.boolean().optional(), allowAlternateGates: z.boolean().optional(),
       supervisorCanAuthorizeAlternate: z.boolean().optional(), walkInAutoApprove: z.boolean().optional(),
-      employeesCanInvite: z.boolean().optional(), dataRetentionDays: z.number().min(30).optional(),
+      employeesCanInvite: z.boolean().optional(), dataRetentionDays: z.number({ invalid_type: 'Data retention must be a number of days' }).min(30, 'Data retention must be at least 30 days').optional(),
     }).optional(),
   }).parse(req.body);
   const company = await Company.findByIdAndUpdate(req.companyId, data, { new: true, runValidators: true });
@@ -209,10 +211,12 @@ const companyDashboard = asyncHandler(async (req, res) => {
 
 // ---------- Office / Location (1 office per company) ----------
 const locationBody = z.object({
-  locationName: z.string().min(2), address: z.string().optional().default(''),
-  city: z.string().optional().default(''), state: z.string().optional().default(''), postalCode: z.string().optional().default(''),
+  locationName: z.string({ required_error: 'Office name is required' }).trim().min(2, 'Office name must be at least 2 characters'),
+  address: z.string().optional().default(''),
+  city: z.string().optional().default(''), state: z.string().optional().default(''), postalCode: optionalPostalCodeSchema(),
   country: z.string().optional().default('India'), contactPerson: z.string().optional().default(''),
-  contactEmail: z.string().optional().default(''), contactPhone: z.string().optional().default(''),
+  contactEmail: z.string().trim().email('Enter a valid email address').optional().or(z.literal('')).default(''),
+  contactPhone: optionalPhoneSchema(),
   description: z.string().optional().default(''),
 });
 
@@ -288,8 +292,11 @@ const deactivateLocation = asyncHandler(async (req, res) => {
 
 // ---------- Gates (multi-gate inside the 1 office) ----------
 const gateBody = z.object({
-  gateName: z.string().min(2), gateType: z.enum(GATE_TYPES).optional().default('Main Entrance'),
-  locationId: z.string().optional(), description: z.string().optional().default(''), contactInfo: z.string().optional().default(''),
+  gateName: z.string({ required_error: 'Gate name is required' }).trim().min(2, 'Gate name must be at least 2 characters'),
+  gateType: z.enum(GATE_TYPES, { message: 'Please select a valid gate type' }).optional().default('Main Entrance'),
+  locationId: z.string().optional(), description: z.string().optional().default(''),
+  // Free-text desk note (e.g. "Security desk: +91 …") — intentionally not phone-validated.
+  contactInfo: z.string().trim().max(200, 'Gate contact info must be at most 200 characters').optional().default(''),
 });
 
 const createGate = asyncHandler(async (req, res) => {
@@ -369,8 +376,10 @@ const setGateStatus = asyncHandler(async (req, res) => {
 
 // ---------- Users / employees / security team ----------
 const userCreateSchema = z.object({
-  fullName: z.string().min(2), email: z.string().email(), phone: z.string().optional().default(''),
-  password: z.string().min(8).optional(), role: z.enum(ROLES.filter((r) => r !== 'super_admin')),
+  fullName: z.string({ required_error: 'Full name is required' }).trim().min(2, 'Full name must be at least 2 characters'),
+  email: z.string({ required_error: 'Email is required' }).trim().email('Enter a valid email address'),
+  phone: optionalPhoneSchema(),
+  password: z.string().min(8, 'Password must be at least 8 characters').optional(), role: z.enum(ROLES.filter((r) => r !== 'super_admin'), { message: 'Please select a valid role' }),
   employeeId: z.string().optional().default(''), department: z.string().optional().default(''),
   designation: z.string().optional().default(''),
   assignedLocations: z.array(z.string()).optional().default([]),
@@ -459,10 +468,10 @@ const updateUser = asyncHandler(async (req, res) => {
   const user = await User.findOne({ _id: req.params.id, companyId: req.companyId });
   if (!user) throw new ApiError(404, 'User not found');
   const data = z.object({
-    fullName: z.string().min(2).optional(), phone: z.string().optional(), employeeId: z.string().optional(),
-    department: z.string().optional(), designation: z.string().optional(), role: z.enum(ROLES.filter((r) => r !== 'super_admin')).optional(),
+    fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').optional(), phone: updatePhoneSchema(), employeeId: z.string().optional(),
+    department: z.string().optional(), designation: z.string().optional(), role: z.enum(ROLES.filter((r) => r !== 'super_admin'), { message: 'Please select a valid role' }).optional(),
     assignedLocations: z.array(z.string()).optional(), assignedGates: z.array(z.string()).optional(),
-    canInviteVisitors: z.boolean().optional(), password: z.string().min(8).optional(),
+    canInviteVisitors: z.boolean().optional(), password: z.string().min(8, 'Password must be at least 8 characters').optional(),
   }).parse(req.body);
   if (data.assignedGates?.length) {
     const n = await Gate.countDocuments({ _id: { $in: data.assignedGates }, companyId: req.companyId });

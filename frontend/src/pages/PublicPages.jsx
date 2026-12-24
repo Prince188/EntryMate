@@ -5,7 +5,7 @@ import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { PublicHeader } from '../components/Layout';
 import { VisitorPass } from './public/PublicLayout';
-import { Button, Card, Field, Input, Select, Textarea, Spinner } from '../components/ui';
+import { Button, Card, Field, Input, PhoneInput, Select, Textarea, Spinner, isValidEmail, isValidIndianPhone, phoneDigits } from '../components/ui';
 import { IN_RUPEE, fmtDate, todayISO, ID_PROOF_LABELS } from '../utils/format';
 import { ReceptionIllustration } from './public/WorkplaceIllustrations';
 import BrandLogo from '../components/BrandLogo';
@@ -305,7 +305,10 @@ export function ResetPasswordPage() {
 
   const submit = async (e) => {
     e.preventDefault(); setError('');
-    if (password !== confirm) return setError('Passwords do not match');
+    if (!password) return setError('Please enter a new password');
+    if (password.length < 8) return setError('Password must be at least 8 characters');
+    if (!confirm) return setError('Please confirm your new password');
+    if (password !== confirm) return setError('Passwords do not match. Please re-enter both fields.');
     setBusy(true);
     try {
       const endpoint = isActivate ? '/auth/activate-account' : '/auth/reset-password';
@@ -322,7 +325,7 @@ export function ResetPasswordPage() {
       {done ? (
         <div className="text-center py-4"><CheckCircle2 className="mx-auto h-10 w-10 text-zinc-900" /><p className="mt-3 font-semibold text-zinc-900">{isActivate ? 'Account activated.' : 'Password updated.'} Redirecting to login…</p></div>
       ) : (
-        <form onSubmit={submit} className="space-y-4">
+        <form onSubmit={submit} noValidate className="space-y-4">
           {inviteInfo && (
             <div className="rounded-md border border-[#DCE5EE] bg-[#F3F6F9] p-3 text-[12px] text-[#243B5A]">
               <p className="font-semibold">{inviteInfo.fullName} · <span className="capitalize">{inviteInfo.role?.replace(/_/g, ' ')}</span></p>
@@ -330,8 +333,14 @@ export function ResetPasswordPage() {
             </div>
           )}
           {error && <div className="rounded-xl bg-rose-500/10 px-4 py-3 text-sm font-medium text-rose-600 ring-1 ring-rose-500/30">{error}</div>}
-          <Field label="New password" required><Input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-          <Field label="Confirm password" required><Input type="password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} /></Field>
+          <Field label="New password" required hint="At least 8 characters">
+            <Input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} />
+            {password && password.length < 8 && <span className="mt-1 block text-[11px] font-medium text-[#991B1B]">Password must be at least 8 characters</span>}
+          </Field>
+          <Field label="Confirm password" required>
+            <Input type="password" required value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+            {confirm && password !== confirm && <span className="mt-1 block text-[11px] font-medium text-[#991B1B]">Passwords do not match</span>}
+          </Field>
           <Button className="w-full" type="submit" loading={busy}>{isActivate ? 'Activate account' : 'Update password'}</Button>
         </form>
       )}
@@ -423,6 +432,19 @@ export function VisitorRegistrationPage() {
 
   const submit = async (e) => {
     e.preventDefault(); setError('');
+    if (!form.visitorName.trim()) { setError('Please enter your full name'); return; }
+    if (form.visitorName.trim().length < 2) { setError('Visitor name must be at least 2 characters'); return; }
+    if (!form.visitorEmail.trim()) { setError('Please enter your email address'); return; }
+    if (!isValidEmail(form.visitorEmail)) { setError('Enter a valid email address'); return; }
+    if (!form.purpose.trim()) { setError('Please enter the purpose of your visit'); return; }
+    if (!isValidIndianPhone(form.visitorPhone)) {
+      setError('Enter a valid 10-digit mobile number'); return;
+    }
+    if (!form.visitDate) { setError('Please select a visit date'); return; }
+    if (form.visitDate < minDate) { setError('Visit date cannot be in the past'); return; }
+    if (form.expectedArrival && form.expectedDeparture && form.expectedDeparture <= form.expectedArrival) {
+      setError('Expected departure time must be after expected arrival time'); return;
+    }
     if (!form.policyAccepted) {
       setError('Please confirm the visitor & safety guidelines checkbox before submitting.');
       return;
@@ -439,7 +461,7 @@ export function VisitorRegistrationPage() {
     setBusy(true);
     try {
       const { data } = await client.post(`/public/registration/${token}/submit`, {
-        ...form,
+        ...form, visitorPhone: `+91${phoneDigits(form.visitorPhone)}`,
         accompanyingCount: form.accompanyingCount,
         accompanyingNames: guestNames,
         idProofLast4: form.idProofLast4.trim().toUpperCase(),
@@ -505,13 +527,13 @@ export function VisitorRegistrationPage() {
             </Card>
 
             <Card className="visitor-registration-form p-5 sm:p-6">
-              <form onSubmit={submit} className="mt-4 space-y-4">
+              <form onSubmit={submit} noValidate className="mt-4 space-y-4">
                 {error && <div className="rounded-md bg-red-50 px-4 py-3 text-[13px] font-medium text-[#991B1B] border border-red-200">{error}</div>}
                 <section className="visitor-registration-section">
                 <h2>Your details</h2>
                 <div className="grid sm:grid-cols-2 gap-4">
                   <Field label="Full name" required><Input required value={form.visitorName} onChange={set('visitorName')} placeholder="e.g. Neha Sharma" /></Field>
-                  <Field label="Mobile number" required><Input required value={form.visitorPhone} onChange={set('visitorPhone')} placeholder="+91 …" inputMode="tel" /></Field>
+                  <Field label="Mobile number" required><PhoneInput required value={form.visitorPhone} onChange={set('visitorPhone')} /></Field>
                 </div>
                 <div className="grid sm:grid-cols-2 gap-4">
                   <Field label="Email" required hint="Your OTP & QR gate pass will be emailed here"><Input type="email" required value={form.visitorEmail} onChange={set('visitorEmail')} placeholder="you@example.com" /></Field>

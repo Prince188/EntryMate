@@ -5,7 +5,7 @@ import { ScanLine, KeyRound, Search, UserCheck, Users, History, LogOut as LogOut
 import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useSocketEvent } from '../context/SocketContext';
-import { Badge, Button, Card, EmptyState, Field, Input, Modal, Select, Spinner, StatCard, Textarea, Toast, useToast } from '../components/ui';
+import { Badge, Button, Card, EmptyState, Field, Input, Modal, PhoneInput, Select, Spinner, StatCard, Textarea, Toast, isValidEmail, isValidIndianPhone, phoneDigits, useToast } from '../components/ui';
 import AnimatedNumber from '../components/AnimatedNumber';
 import { guardDestinations } from '../components/guardDestinations';
 import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying, ID_PROOF_LABELS, COMPANY_STAFF_ROLES } from '../utils/format';
@@ -869,6 +869,16 @@ export function GuardWalkInPage() {
   };
   const submit = async (e) => {
     e.preventDefault(); setError('');
+    if (!isValidIndianPhone(form.visitorPhone)) { setError('Enter a valid 10-digit mobile number'); return; }
+    if (!form.visitorName.trim()) { setError('Please enter the visitor full name'); return; }
+    if (form.visitorEmail.trim() && !isValidEmail(form.visitorEmail)) { setError('Enter a valid email address'); return; }
+    if (!form.hostUserId) { setError('Please select a person to meet (host)'); return; }
+    if (!form.gateId) { setError('Please select your gate'); return; }
+    if (!form.locationId) { setError('Please select a location'); return; }
+    const selectedLoc = locations.find((l) => l._id === form.locationId);
+    if (selectedLoc && selectedLoc.activationStatus !== 'active') { setError('Selected location is inactive. Please choose an active location.'); return; }
+    const selectedGate = gates.find((g) => g._id === form.gateId);
+    if (selectedGate && selectedGate.status !== 'active') { setError('Selected gate is inactive. Please choose an active gate.'); return; }
     if (form.idProofType && form.idProofLast4.trim().length !== 4) {
       setError('Enter the last 4 characters of the selected ID, or clear the ID type.');
       return;
@@ -881,7 +891,7 @@ export function GuardWalkInPage() {
     setBusy(true);
     try {
       const { data } = await client.post('/gate/walk-in', {
-        ...form,
+        ...form, visitorPhone: `+91${phoneDigits(form.visitorPhone)}`,
         accompanyingNames: guestNames,
         idProofLast4: form.idProofLast4.trim().toUpperCase(),
       });
@@ -938,11 +948,11 @@ export function GuardWalkInPage() {
         </Card>
       ) : (
         <Card className="p-5">
-          <form onSubmit={submit} className="space-y-4">
+          <form onSubmit={submit} noValidate className="space-y-4">
             {error && <div className="rounded-md bg-red-50 border border-red-200 px-4 py-3 text-[13px] font-medium text-[#991B1B]">{error}</div>}
             <div className="grid sm:grid-cols-2 gap-4">
               <Field label="Visitor name" required><Input required value={form.visitorName} onChange={set('visitorName')} placeholder="Full name" className="!py-3" /></Field>
-              <Field label="Mobile number" required><Input required value={form.visitorPhone} onChange={set('visitorPhone')} placeholder="+91 …" inputMode="tel" className="!py-3" /></Field>
+              <Field label="Mobile number" required><PhoneInput required value={form.visitorPhone} onChange={set('visitorPhone')} className="!py-3" /></Field>
               <Field label="Email (optional)"><Input type="email" value={form.visitorEmail} onChange={set('visitorEmail')} placeholder="visitor@example.com" className="!py-3" /></Field>
               <Field label="Organization"><Input value={form.visitorOrganization} onChange={set('visitorOrganization')} placeholder="Company" className="!py-3" /></Field>
               <Field label="Vehicle number"><Input value={form.vehicleNumber} onChange={set('vehicleNumber')} placeholder="GJ 05 AB 1234" className="!py-3" /></Field>

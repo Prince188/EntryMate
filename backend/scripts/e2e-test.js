@@ -188,7 +188,7 @@ async function main() {
   });
   check('public self-registration submitted (pending)', r.status === 201 && r.json.data.status === 'pending_approval', JSON.stringify(r.json).slice(0, 220));
   const selfRef = r.json.data.referenceId;
-  r = await call('POST', `/public/registration/${linkToken}/submit`, { body: { visitorName: 'Second', visitorPhone: '+91 90000 22223', visitDate: todayStr } });
+  r = await call('POST', `/public/registration/${linkToken}/submit`, { body: { visitorName: 'Second', visitorPhone: '+91 90000 22223', visitorEmail: 'second@example.com', purpose: 'Second visit', visitDate: todayStr } });
   check('single-use link exhausted', r.status === 410, JSON.stringify(r.json).slice(0, 160));
   r = await call('GET', '/approvals/pending?limit=100', { token: HT });
   const selfInv = r.json.data.find((i) => i.referenceId === selfRef);
@@ -691,12 +691,19 @@ async function main() {
   const { VisitorInvitation, GatePass, VisitorLog } = require('../src/models/Visitor');
   const pastDate = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString().slice(0, 10);
 
+  // Past dates are now rejected by the API; backdate directly in DB to test expiry-on-list.
   r = await call('POST', '/visitors/invitations', {
     token: HT,
     body: { visitorName: 'Past Visitor List', visitorPhone: '+91 90000 77701', visitorEmail: 'past1@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: pastDate, approveImmediately: true },
   });
+  check('past visit date rejected by API with clear message (not generic)', r.status === 400 && /Visit date cannot be in the past/.test(r.json.message || '') && r.json.message !== 'Validation failed', JSON.stringify(r.json).slice(0, 240));
+  r = await call('POST', '/visitors/invitations', {
+    token: HT,
+    body: { visitorName: 'Past Visitor List', visitorPhone: '+91 90000 77701', visitorEmail: 'past1@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: todayStr, approveImmediately: true },
+  });
   const pastInv1Id = r.json.data?.invitation?._id;
-  check('past-dated approved invitation created with active pass', r.status === 201 && r.json.data?.invitation?.approvalStatus === 'approved' && /^\d{6}$/.test(r.json.data?.gatePass?.otp || ''), JSON.stringify(r.json).slice(0, 240));
+  await VisitorInvitation.updateOne({ _id: pastInv1Id }, { $set: { visitDate: new Date(pastDate) } });
+  check('past-dated approved invitation (backdated fixture) created with active pass', r.status === 201 && r.json.data?.invitation?.approvalStatus === 'approved' && /^\d{6}$/.test(r.json.data?.gatePass?.otp || ''), JSON.stringify(r.json).slice(0, 240));
   r = await call('GET', '/visitors?limit=100&search=Past%20Visitor%20List', { token: AT });
   const pastItem1 = r.json.data?.find((x) => x._id === pastInv1Id);
   const pastPass1 = await GatePass.findOne({ visitorInvitationId: pastInv1Id }).lean();
@@ -704,9 +711,10 @@ async function main() {
 
   r = await call('POST', '/visitors/invitations', {
     token: HT,
-    body: { visitorName: 'Past Visitor Dash', visitorPhone: '+91 90000 77702', visitorEmail: 'past2@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: pastDate, approveImmediately: true },
+    body: { visitorName: 'Past Visitor Dash', visitorPhone: '+91 90000 77702', visitorEmail: 'past2@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: todayStr, approveImmediately: true },
   });
   const pastInv2Id = r.json.data?.invitation?._id;
+  await VisitorInvitation.updateOne({ _id: pastInv2Id }, { $set: { visitDate: new Date(pastDate) } });
   const pastDashRes = await call('GET', '/companies/dashboard', { token: AT });
   const pastInv2Db = await VisitorInvitation.findById(pastInv2Id).lean();
   const pastPass2 = await GatePass.findOne({ visitorInvitationId: pastInv2Id }).lean();
@@ -886,6 +894,43 @@ async function main() {
   const supHeaders = wbSup.getWorksheet('Visitor Log')?.getRow(4).values || [];
   const supSummaryText = JSON.stringify(wbSup.getWorksheet('Summary')?.getSheetValues() || []);
   check('supervisor Excel (.xlsx) report omits confidential Email/Organization/Purpose columns', supXlsxRes.status === 200 && !supHeaders.includes('Email') && !supHeaders.includes('Organization') && !supHeaders.includes('Purpose') && !supSummaryText.includes('Breakdown by Department'), JSON.stringify({ status: supXlsxRes.status, headers: supHeaders }).slice(0, 260));
+
+  // 26. Strict Indian phone validation + clear field errors (never bare "Validation failed")
+  const badPhone = (label, phone) => call('POST', '/visitors/invitations', {
+    token: HT,
+    body: { visitorName: label, visitorPhone: phone, hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: todayStr, purpose: 'phone validation' },
+  });
+  r = await badPhone('Alpha Phone Guest', '98765ABCDE');
+  check('alphabetic visitorPhone rejected with 10-digit message + field error', r.status === 400 && r.json.message !== 'Validation failed' && /10-digit/.test(r.json.message || '') && /mobile number/i.test(r.json.message || '') && Array.isArray(r.json.errors) && r.json.errors.some((e) => e.field === 'visitorPhone'), JSON.stringify(r.json).slice(0, 320));
+  r = await badPhone('Nine Digit Guest', '987654321');
+  check('9-digit visitorPhone rejected (400, clear message)', r.status === 400 && r.json.message !== 'Validation failed' && /10-digit/.test(r.json.message || ''), JSON.stringify(r.json).slice(0, 240));
+  r = await badPhone('Eleven Digit Guest', '98765432109');
+  check('11-digit visitorPhone rejected (400, clear message)', r.status === 400 && r.json.message !== 'Validation failed' && /10-digit/.test(r.json.message || ''), JSON.stringify(r.json).slice(0, 240));
+  r = await call('POST', '/visitors/invitations', {
+    token: HT,
+    body: { visitorName: 'Plain Ten Digit Guest', visitorPhone: '9876543210', visitorEmail: 'plain10@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: todayStr, purpose: 'plain 10-digit accepted', expectedArrival: '10:00', expectedDeparture: '09:00' },
+  });
+  check('departure <= arrival rejected with clear time-range message', r.status === 400 && /Expected departure time must be after expected arrival time/.test(r.json.message || ''), JSON.stringify(r.json).slice(0, 280));
+  r = await call('POST', '/visitors/invitations', {
+    token: HT,
+    body: { visitorName: 'Plain Ten Digit Guest', visitorPhone: '9876543210', visitorEmail: 'plain10@example.com', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, visitDate: todayStr, purpose: 'plain 10-digit accepted', expectedArrival: '10:00', expectedDeparture: '11:00' },
+  });
+  check('plain 10-digit phone accepted and normalized to +91XXXXXXXXXX', r.status === 201 && r.json.data?.visitor?.phone === '+919876543210', JSON.stringify(r.json.data?.visitor?.phone || r.json).slice(0, 240));
+  r = await call('POST', '/gate/walk-in', {
+    token: GT,
+    body: { visitorName: 'Alpha Walk Guest', visitorPhone: 'abcdefghij', hostUserId: rohan._id, locationId: surat._id, gateId: visitorGate._id, purpose: 'phone validation' },
+  });
+  check('walk-in alphabetic phone rejected with clear 10-digit message', r.status === 400 && /10-digit/.test(r.json.message || '') && r.json.message !== 'Validation failed', JSON.stringify(r.json).slice(0, 280));
+  r = await call('POST', '/visitors/bulk-import', { token: HT, body: { rows: [{ visitorName: 'Bulk Alpha Phone', visitorPhone: 'ABC1234567', visitDate: todayStr, hostEmail: 'rohan@abctech.in', gateId: visitorGate._id }], gateId: visitorGate._id, locationId: surat._id, approveImmediately: false } });
+  check('bulk import row with alphabetic phone fails with per-row 10-digit error', r.status === 201 && r.json.data?.createdCount === 0 && r.json.data?.failedCount === 1 && /10-digit/.test(r.json.data?.errors?.[0]?.message || ''), JSON.stringify(r.json).slice(0, 320));
+  r = await call('PATCH', '/companies/me', { token: AT, body: { gstin: 'BAD123' } });
+  check('invalid GSTIN rejected with clear GSTIN message (not generic)', r.status === 400 && /GSTIN/.test(r.json.message || '') && r.json.message !== 'Validation failed', JSON.stringify(r.json).slice(0, 280));
+  r = await call('PATCH', '/companies/me', { token: AT, body: { postalCode: '12345' } });
+  check('invalid PIN rejected with clear 6-digit PIN message', r.status === 400 && /6-digit PIN/.test(r.json.message || '') && r.json.message !== 'Validation failed', JSON.stringify(r.json).slice(0, 280));
+  r = await call('PATCH', '/companies/me', { token: AT, body: { phone: '98abc43210' } });
+  check('invalid company phone rejected with clear 10-digit message', r.status === 400 && /10-digit/.test(r.json.message || '') && r.json.message !== 'Validation failed', JSON.stringify(r.json).slice(0, 280));
+  r = await call('PATCH', '/companies/me', { token: AT, body: { settings: { otpExpiryMinutes: 0 } } });
+  check('out-of-range OTP validity rejected with clear range message', r.status === 400 && /OTP validity/.test(r.json.message || '') && r.json.message !== 'Validation failed', JSON.stringify(r.json).slice(0, 280));
 
   closeRealtime();
   console.log(`\n==== ${passed} passed, ${failed} failed ====`);

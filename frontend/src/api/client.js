@@ -43,8 +43,29 @@ client.interceptors.response.use(
   }
 );
 
+const FIELD_LABELS = {
+  visitorPhone: 'Mobile number', phone: 'Mobile number', adminPhone: 'Admin mobile number',
+  visitorName: 'Visitor name', fullName: 'Full name', companyName: 'Company name',
+  email: 'Email', companyEmail: 'Company email', adminEmail: 'Owner email', password: 'Password',
+  visitDate: 'Visit date', expectedDeparture: 'Expected departure', gateId: 'Gate',
+  hostUserId: 'Host', postalCode: 'Postal code', gstin: 'GSTIN',
+};
+function formatFieldErrors(errors) {
+  return (errors || []).map((e) => {
+    const field = e?.field || (Array.isArray(e?.path) ? e.path.join('.') : '');
+    const label = FIELD_LABELS[field] || (field ? field.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, (c) => c.toUpperCase()) : '');
+    const msg = e?.message || 'Invalid value';
+    return label && !msg.startsWith(`${label}:`) ? `${label}: ${msg}` : msg;
+  }).filter(Boolean).join('; ');
+}
+
 export function apiErrorMessage(err, fallback = 'Something went wrong. Please try again.') {
-  return err?.response?.data?.message || err?.message || fallback;
+  const data = err?.response?.data;
+  const generic = !data?.message || data.message === 'Validation failed';
+  if (generic && Array.isArray(data?.errors) && data.errors.length) {
+    return formatFieldErrors(data.errors) || fallback;
+  }
+  return data?.message || err?.message || fallback;
 }
 
 export default client;

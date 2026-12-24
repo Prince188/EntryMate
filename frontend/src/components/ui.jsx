@@ -111,6 +111,75 @@ export function Input(props) {
   return <input {...props} className={`${inputCls} ${props.className || ''}`} />;
 }
 
+/** Extract the clean 10-digit local part from any Indian phone-ish value. */
+export function phoneDigits(value) {
+  let d = String(value ?? '').replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  return d.slice(0, 10);
+}
+export function isValidIndianPhone(value) {
+  return phoneDigits(value).length === 10;
+}
+export function toIndianPhone(value) {
+  const d = phoneDigits(value);
+  return d.length === 10 ? `+91${d}` : d;
+}
+export function isValidEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
+}
+
+export const PHONE_ERROR = 'Enter a valid 10-digit mobile number';
+
+/**
+ * Indian mobile input: locked +91 badge, digits only (typing/pasting), capped at
+ * 10 digits via phoneDigits().slice(0, 10); maxLength=20 so pasting "+91 …" is
+ * not truncated by the browser before the prefix is stripped.
+ * Form state holds the clean 10 digits; submit `+91${digits}` (or let the backend
+ * normalize). `error` (string) forces the inline message; otherwise it shows on
+ * blur when the entered value is non-empty but not exactly 10 digits.
+ */
+export function PhoneInput({ value, onChange, onPhoneChange, error, required, className = '', id, name, disabled, autoComplete = 'tel' }) {
+  const [touched, setTouched] = React.useState(false);
+  const digits = phoneDigits(value ?? '');
+  const invalid = digits.length > 0 && digits.length !== 10;
+  const showError = error || (touched && (invalid || (required && digits.length === 0)));
+  const handleChange = (e) => {
+    const clean = phoneDigits(e.target.value);
+    const event = { target: { value: clean, name: name || e.target.name, type: 'tel' } };
+    if (onPhoneChange) onPhoneChange(clean);
+    onChange?.(event);
+  };
+  return (
+    <div>
+      <div className="flex">
+        <span aria-hidden="true" className="inline-flex select-none items-center rounded-l-md border border-r-0 border-[#DCE5EE] bg-[#F3F6F9] px-3 text-[13px] font-medium text-[#243B5A]">+91</span>
+        <input
+          id={id}
+          name={name}
+          type="tel"
+          inputMode="numeric"
+          autoComplete={autoComplete}
+          required={required}
+          disabled={disabled}
+          maxLength={20}
+          placeholder="9876543210"
+          value={digits}
+          onChange={handleChange}
+          onBlur={(e) => { setTouched(true); e.target.setCustomValidity(''); }}
+          onInvalid={(e) => { e.preventDefault(); setTouched(true); }}
+          className={`${inputCls} rounded-l-none ${className}`}
+        />
+      </div>
+      {showError && (
+        <span role="alert" className="mt-1 block text-[11px] font-medium text-[#991B1B]">
+          {typeof error === 'string' && error ? error : PHONE_ERROR}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function Select(props) {
   return (
     <select {...props} className={`${inputCls} ${props.className || ''}`}>

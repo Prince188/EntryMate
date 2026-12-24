@@ -5,7 +5,7 @@ const { SubscriptionPlan, Subscription, Invoice, SubscriptionPeriod } = require(
 const { Location, Gate } = require('../models/LocationGate');
 const { Visitor, VisitorInvitation, VisitorLog } = require('../models/Visitor');
 const { AuditLog } = require('../models/AuditNotification');
-const { ApiError, asyncHandler, audit, paginate, sendList, runInTransaction, randomToken, sha256, startOfDay, endOfDay } = require('../utils/helpers');
+const { ApiError, asyncHandler, audit, paginate, sendList, runInTransaction, randomToken, sha256, startOfDay, endOfDay, optionalPhoneSchema, updatePhoneSchema, optionalPostalCodeSchema, updatePostalCodeSchema } = require('../utils/helpers');
 const { applyPlan } = require('../services/subscriptionService');
 const { nextInvoiceNumber, calculateInvoiceAmounts } = require('../services/billingService');
 const { platformOverview } = require('../services/platformOverviewService');
@@ -60,11 +60,11 @@ const createCompanySchema = z.object({
   companyName: z.string().trim().min(2, 'Company name must be at least 2 characters'),
   companyEmail: z.string().trim().email('Valid company email is required').optional(),
   email: z.string().trim().email().optional(),
-  phone: z.string().optional().default(''),
+  phone: optionalPhoneSchema(),
   address: z.string().optional().default(''),
   city: z.string().optional().default(''),
   state: z.string().optional().default(''),
-  postalCode: z.string().optional().default(''),
+  postalCode: optionalPostalCodeSchema(),
   officeName: z.string().optional(),
   planSlug: z.string().optional(),
   planId: z.string().optional(),
@@ -73,8 +73,8 @@ const createCompanySchema = z.object({
   months: z.number().int().min(1).max(36).optional().default(1),
   adminName: z.string().trim().min(2, 'Owner full name must be at least 2 characters'),
   adminEmail: z.string().trim().email('Valid owner work email is required'),
-  adminPhone: z.string().optional().default(''),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
+  adminPhone: optionalPhoneSchema(),
+  password: z.string({ required_error: 'Password is required' }).min(8, 'Password must be at least 8 characters'),
 });
 
 function generateCompanyCode() {
@@ -233,14 +233,14 @@ const getCompany = asyncHandler(async (req, res) => {
 
 const updateCompany = asyncHandler(async (req, res) => {
   const data = z.object({
-    companyName: z.string().min(2).optional(),
-    email: z.string().email().optional(),
-    phone: z.string().optional(),
+    companyName: z.string().trim().min(2, 'Company name must be at least 2 characters').optional(),
+    email: z.string().trim().email('Enter a valid email address').optional(),
+    phone: updatePhoneSchema(),
     address: z.string().optional(),
     city: z.string().optional(),
     state: z.string().optional(),
-    postalCode: z.string().optional(),
-    status: z.enum(['active', 'suspended']).optional(),
+    postalCode: updatePostalCodeSchema(),
+    status: z.enum(['active', 'suspended'], { message: 'Please select a valid company status' }).optional(),
   }).parse(req.body);
   if (data.email) {
     data.email = data.email.toLowerCase();
@@ -281,9 +281,12 @@ const listPlans = asyncHandler(async (req, res) => {
 });
 
 const planSchema = z.object({
-  planName: z.string().min(2), monthlyPrice: z.number().min(0), annualPrice: z.number().min(0).optional(),
-  locationLimit: z.number().int().min(0), gateLimit: z.number().int().min(0),
-  staffLimit: z.number().int().min(0).optional(), guardLimit: z.number().int().min(0).optional(),
+  planName: z.string({ required_error: 'Plan name is required' }).trim().min(2, 'Plan name must be at least 2 characters'),
+  monthlyPrice: z.number({ invalid_type: 'Monthly price must be a number' }).min(0, 'Monthly price cannot be negative'),
+  annualPrice: z.number().min(0, 'Annual price cannot be negative').optional(),
+  locationLimit: z.number({ invalid_type: 'Location limit must be a number' }).int().min(0, 'Location limit cannot be negative'),
+  gateLimit: z.number({ invalid_type: 'Gate limit must be a number' }).int().min(0, 'Gate limit cannot be negative'),
+  staffLimit: z.number().int().min(0, 'Staff limit cannot be negative').optional(), guardLimit: z.number().int().min(0, 'Guard limit cannot be negative').optional(),
   features: z.array(z.string()).optional(), isActive: z.boolean().optional(), isCustom: z.boolean().optional(),
 });
 const createPlan = asyncHandler(async (req, res) => {

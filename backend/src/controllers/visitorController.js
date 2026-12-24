@@ -5,12 +5,12 @@ const { isHrOrManager } = require('../models/User');
 const { Location, Gate } = require('../models/LocationGate');
 const { Visitor, VisitorInvitation, RegistrationLink, GatePass, ID_PROOF_TYPES } = require('../models/Visitor');
 const { Notification } = require('../models/AuditNotification');
-const { ApiError, asyncHandler, audit, paginate, sendList, randomToken, hashWithPepper, sha256, startOfDay, endOfDay } = require('../utils/helpers');
+const { ApiError, asyncHandler, audit, paginate, sendList, randomToken, hashWithPepper, sha256, startOfDay, endOfDay, normalizePhone, requiredPhoneSchema } = require('../utils/helpers');
 const { issueGatePass, invalidateGatePass } = require('../services/gatePassService');
 const { sendEmail } = require('../services/notificationService');
 const { emitScopedVisitorEvents, emitToRooms } = require('../services/realtimeService');
 const { getCompanyOffice } = require('./companyController');
-const { expirePastVisits } = require('../services/visitLifecycleService');
+const { expirePastVisits, parseTimeMinutes } = require('../services/visitLifecycleService');
 
 async function nextReferenceId(companyCode) {
   const year = new Date().getFullYear();
@@ -19,6 +19,7 @@ async function nextReferenceId(companyCode) {
 }
 
 async function findOrCreateVisitor(companyId, { fullName, email = '', phone, organization = '', vehicleNumber = '', photograph = '' }) {
+  phone = normalizePhone(phone) || phone;
   let visitor = null;
   if (email) visitor = await Visitor.findOne({ companyId, email: email.toLowerCase() });
   if (!visitor) visitor = await Visitor.findOne({ companyId, phone });
@@ -53,20 +54,21 @@ function canInvite(req) {
 const PHOTO_DATA_RE = /^$|^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 
 const invitationBody = z.object({
-  visitorName: z.string().min(2), visitorEmail: z.string().email().optional().or(z.literal('')),
-  visitorPhone: z.string().min(7), visitorOrganization: z.string().optional().default(''),
+  visitorName: z.string({ required_error: 'Visitor name is required' }).trim().min(2, 'Visitor name must be at least 2 characters'),
+  visitorEmail: z.string().trim().email('Enter a valid email address').optional().or(z.literal('')),
+  visitorPhone: requiredPhoneSchema(), visitorOrganization: z.string().optional().default(''),
   vehicleNumber: z.string().optional().default(''),
   photograph: z.string().max(450000).regex(PHOTO_DATA_RE, 'Invalid image format').optional().default(''),
-  hostUserId: z.string().optional().default(''), locationId: z.string().optional(), gateId: z.string(),
+  hostUserId: z.string().optional().default(''), locationId: z.string().optional(), gateId: z.string({ required_error: 'Please select a gate' }).trim().min(1, 'Please select a gate'),
   department: z.string().optional().default(''), purpose: z.string().optional().default(''),
-  accompanyingCount: z.number().int().min(0).max(20).optional().default(0),
-  accompanyingNames: z.array(z.string().trim().min(1).max(100)).max(20).optional().default([]),
+  accompanyingCount: z.number().int().min(0, 'Accompanying guests cannot be less than 0').max(20, 'Accompanying guests cannot be more than 20').optional().default(0),
+  accompanyingNames: z.array(z.string().trim().min(1).max(100)).max(20, 'Accompanying guests cannot be more than 20').optional().default([]),
   idProofType: z.enum(ID_PROOF_TYPES).optional().default(''),
   idProofLast4: z.string().trim().max(4).optional().default(''),
   assetsCarried: z.string().trim().max(200).optional().default(''),
   policyAccepted: z.boolean().optional().default(false),
   notes: z.string().optional().default(''),
-  visitDate: z.string(),
+  visitDate: z.string({ required_error: 'Please select a visit date' }).trim().min(1, 'Please select a visit date'),
   visitEndDate: z.string().optional().default(''),
   expectedArrival: z.string().optional().default(''), expectedDeparture: z.string().optional().default(''),
   approveImmediately: z.boolean().optional().default(false),
@@ -95,6 +97,20 @@ function normalizeVisitRange(data, { allowMultiDay = false } = {}) {
   }
   if (isMultiDay && !allowMultiDay) {
     throw new ApiError(403, 'Only Company Admin or HR/Manager can create multi-day passes', 'FORBIDDEN');
+  }
+  if (startOfDay(visitDate) < startOfDay(new Date())) {
+    throw new ApiError(400, 'Visit date cannot be in the past', 'INVALID_DATE');
+  }
+  const arrival = parseTimeMinutes(String(data.expectedArrival || '').trim().replace(/(:\d{2}):\d{2}(\s*(?:[AaPp][Mm]))?$/, '$1$2'));
+  const departure = parseTimeMinutes(String(data.expectedDeparture || '').trim().replace(/(:\d{2}):\d{2}(\s*(?:[AaPp][Mm]))?$/, '$1$2'));
+  if ((data.expectedArrival || '').trim() && arrival === null) {
+    throw new ApiError(400, 'Please select a valid expected arrival time', 'INVALID_TIME');
+  }
+  if ((data.expectedDeparture || '').trim() && departure === null) {
+    throw new ApiError(400, 'Please select a valid expected departure time', 'INVALID_TIME');
+  }
+  if (!isMultiDay && arrival !== null && departure !== null && departure <= arrival) {
+    throw new ApiError(400, 'Expected departure time must be after expected arrival time', 'INVALID_TIME_RANGE');
   }
   return { visitDate, visitEndDate, isMultiDay };
 }
@@ -335,7 +351,7 @@ const regeneratePass = asyncHandler(async (req, res) => {
 // Reschedule / change gate for a pending or approved visit
 const rescheduleInvitation = asyncHandler(async (req, res) => {
   const data = z.object({
-    visitDate: z.string(),
+    visitDate: z.string({ required_error: 'Please select a visit date' }).trim().min(1, 'Please select a visit date'),
     visitEndDate: z.string().optional().default(''),
     expectedArrival: z.string().trim().optional().default(''),
     expectedDeparture: z.string().trim().optional().default(''),
@@ -451,8 +467,8 @@ const createLink = asyncHandler(async (req, res) => {
     gateId: z.string().optional().default(''),
     assignedApprover: z.string().optional().default(''),
     hostUserId: z.string().optional().default(''),
-    department: z.string().optional().default(''), expiresInDays: z.number().min(1).max(90).optional().default(7),
-    maxSubmissions: z.number().int().min(1).max(1000).optional().default(1),
+    department: z.string().optional().default(''), expiresInDays: z.number().min(1, 'Link expiry must be at least 1 day').max(90, 'Link expiry cannot be more than 90 days').optional().default(7),
+    maxSubmissions: z.number().int().min(1, 'Max submissions must be at least 1').max(1000, 'Max submissions cannot be more than 1000').optional().default(1),
   }).parse(req.body);
   const loc = data.locationId
     ? await Location.findOne({ _id: data.locationId, companyId: req.companyId })
@@ -622,20 +638,20 @@ const submitPublic = asyncHandler(async (req, res) => {
   if (new Date(link.expiresAt) < new Date()) throw new ApiError(410, 'This registration link has expired', 'LINK_EXPIRED');
   if (link.submissionCount >= link.maxSubmissions) throw new ApiError(410, 'This registration link has reached its submission limit', 'LINK_EXHAUSTED');
   const data = z.object({
-    visitorName: z.string().trim().min(2),
-    visitorEmail: z.string().trim().email().optional().or(z.literal('')),
-    visitorPhone: z.string().trim().min(7),
+    visitorName: z.string({ required_error: 'Visitor name is required' }).trim().min(2, 'Visitor name must be at least 2 characters'),
+    visitorEmail: z.string({ required_error: 'Email is required' }).trim().email('Enter a valid email address'),
+    visitorPhone: requiredPhoneSchema(),
     visitorOrganization: z.string().trim().optional().default(''),
     vehicleNumber: z.string().trim().optional().default(''),
     photograph: z.string().max(450000).regex(PHOTO_DATA_RE, 'Invalid image format').optional().default(''),
-    accompanyingCount: z.coerce.number().int().min(0).max(20).optional().default(0),
-    accompanyingNames: z.array(z.string().trim().max(100)).max(20).optional().default([]),
+    accompanyingCount: z.coerce.number().int().min(0, 'Accompanying guests cannot be less than 0').max(20, 'Accompanying guests cannot be more than 20').optional().default(0),
+    accompanyingNames: z.array(z.string().trim().max(100)).max(20, 'Accompanying guests cannot be more than 20').optional().default([]),
     idProofType: z.enum(ID_PROOF_TYPES).optional().default(''),
     idProofLast4: z.string().trim().max(4).regex(/^[A-Za-z0-9]{0,4}$/, 'Enter only the last 4 alphanumeric characters').optional().default(''),
     assetsCarried: z.string().trim().max(200).optional().default(''),
     policyAccepted: z.boolean().optional().default(false),
-    purpose: z.string().trim().optional().default(''),
-    visitDate: z.string(),
+    purpose: z.string({ required_error: 'Please enter the purpose of your visit' }).trim().min(2, 'Please enter the purpose of your visit'),
+    visitDate: z.string({ required_error: 'Please select a visit date' }).trim().min(1, 'Please select a visit date'),
     expectedArrival: z.string().trim().optional().default(''),
     expectedDeparture: z.string().trim().optional().default(''),
   }).parse(req.body);
@@ -849,13 +865,13 @@ const setBlacklist = asyncHandler(async (req, res) => {
 
 const bulkImportInvitations = asyncHandler(async (req, res) => {
   const bulkRowSchema = z.object({
-    visitorName: z.string().trim().min(2),
-    visitorPhone: z.string().trim().min(7),
-    visitorEmail: z.string().trim().email().optional().or(z.literal('')).default(''),
+    visitorName: z.string({ required_error: 'Visitor name is required' }).trim().min(2, 'Visitor name must be at least 2 characters'),
+    visitorPhone: requiredPhoneSchema(),
+    visitorEmail: z.string().trim().email('Enter a valid email address').optional().or(z.literal('')).default(''),
     visitorOrganization: z.string().trim().optional().default(''),
     vehicleNumber: z.string().trim().optional().default(''),
     purpose: z.string().trim().optional().default(''),
-    visitDate: z.string().trim().min(1),
+    visitDate: z.string({ required_error: 'Visit date is required' }).trim().min(1, 'Visit date is required'),
     visitEndDate: z.string().trim().optional().default(''),
     expectedArrival: z.string().trim().optional().default(''),
     expectedDeparture: z.string().trim().optional().default(''),
@@ -886,7 +902,8 @@ const bulkImportInvitations = asyncHandler(async (req, res) => {
         row = bulkRowSchema.parse(rawRow);
       } catch (err) {
         const issue = err?.issues?.[0];
-        const field = issue?.path?.[0] ? `${issue.path[0]}: ` : '';
+        const labels = { visitorPhone: 'Mobile number', visitorName: 'Visitor name', visitorEmail: 'Email', visitDate: 'Visit date' };
+        const field = issue?.path?.[0] ? `${labels[issue.path[0]] || issue.path[0]}: ` : '';
         throw new ApiError(400, `${field}${issue?.message || 'Invalid row data'}`, 'INVALID_ROW');
       }
       // resolve host

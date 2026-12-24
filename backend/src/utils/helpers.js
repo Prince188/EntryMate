@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { z } = require('zod');
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const { AuditLog } = require('../models/AuditNotification');
@@ -87,4 +88,79 @@ function sendList(res, items, meta) {
   return res.json({ success: true, data: items, meta });
 }
 
-module.exports = { ApiError, asyncHandler, sha256, hashWithPepper, randomToken, generateOtp, signAccess, signRefresh, runInTransaction, audit, startOfDay, endOfDay, paginate, sendList };
+// ---------- Shared Indian phone / PIN / GSTIN validation ----------
+// Accept 10 digits, or +91 / 91 / 0 followed by exact 10 digits (spaces, hyphens
+// and parentheses are stripped). Letters are always rejected. The stored form is
+// +91XXXXXXXXXX (12 digits incl. country code) so maskPhone still masks 12 digits.
+const PHONE_MESSAGE = 'Enter a valid 10-digit mobile number (numbers only, no alphabets)';
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
+const GSTIN_MESSAGE = 'Enter a valid 15-character GSTIN (e.g. 24ABCDE1234F1Z5)';
+const PIN_MESSAGE = 'Postal code must be a 6-digit PIN code';
+
+function normalizePhoneDigits(value) {
+  if (value === null || value === undefined) return null;
+  const raw = String(value).trim();
+  if (!raw || /[a-zA-Z]/.test(raw)) return null;
+  let digits = raw.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) digits = digits.slice(2);
+  else if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
+  return /^\d{10}$/.test(digits) ? digits : null;
+}
+function normalizePhone(value) {
+  const d = normalizePhoneDigits(value);
+  return d ? `+91${d}` : null;
+}
+function isValidIndianPhone(value) { return normalizePhoneDigits(value) !== null; }
+
+function phoneIssue(ctx, message) { ctx.addIssue({ code: z.ZodIssueCode.custom, message }); return z.NEVER; }
+function requiredPhoneSchema(message = PHONE_MESSAGE) {
+  return z.string({ required_error: message, invalid_type: message }).trim()
+    .transform((v, ctx) => { const n = normalizePhone(v); return n || phoneIssue(ctx, message); });
+}
+function optionalPhoneSchema(message = PHONE_MESSAGE) {
+  return z.string({ invalid_type: message }).trim().optional().default('')
+    .transform((v, ctx) => { if (!v) return ''; const n = normalizePhone(v); return n || phoneIssue(ctx, message); });
+}
+function updatePhoneSchema(message = PHONE_MESSAGE) {
+  return z.string({ invalid_type: message }).trim()
+    .transform((v, ctx) => { if (!v) return ''; const n = normalizePhone(v); return n || phoneIssue(ctx, message); })
+    .optional();
+}
+function optionalPostalCodeSchema(message = PIN_MESSAGE) {
+  return z.string({ invalid_type: message }).trim().optional().default('')
+    .transform((v, ctx) => {
+      if (!v) return '';
+      const d = v.replace(/[\s-]/g, '');
+      if (!/^\d{6}$/.test(d)) { ctx.addIssue({ code: z.ZodIssueCode.custom, message }); return z.NEVER; }
+      return d;
+    });
+}
+function updatePostalCodeSchema(message = PIN_MESSAGE) {
+  return z.string({ invalid_type: message }).trim()
+    .transform((v, ctx) => {
+      if (!v) return '';
+      const d = v.replace(/[\s-]/g, '');
+      if (!/^\d{6}$/.test(d)) { ctx.addIssue({ code: z.ZodIssueCode.custom, message }); return z.NEVER; }
+      return d;
+    }).optional();
+}
+function optionalGstinSchema(message = GSTIN_MESSAGE) {
+  return z.string({ invalid_type: message }).trim().optional().default('')
+    .transform((v, ctx) => {
+      const u = String(v || '').toUpperCase();
+      if (!u) return '';
+      if (!GSTIN_RE.test(u)) { ctx.addIssue({ code: z.ZodIssueCode.custom, message }); return z.NEVER; }
+      return u;
+    });
+}
+function updateGstinSchema(message = GSTIN_MESSAGE) {
+  return z.string({ invalid_type: message }).trim()
+    .transform((v, ctx) => {
+      const u = String(v || '').toUpperCase();
+      if (!u) return '';
+      if (!GSTIN_RE.test(u)) { ctx.addIssue({ code: z.ZodIssueCode.custom, message }); return z.NEVER; }
+      return u;
+    }).optional();
+}
+
+module.exports = { ApiError, asyncHandler, sha256, hashWithPepper, randomToken, generateOtp, signAccess, signRefresh, runInTransaction, audit, startOfDay, endOfDay, paginate, sendList, PHONE_MESSAGE, GSTIN_RE, GSTIN_MESSAGE, PIN_MESSAGE, normalizePhoneDigits, normalizePhone, isValidIndianPhone, requiredPhoneSchema, optionalPhoneSchema, updatePhoneSchema, optionalPostalCodeSchema, updatePostalCodeSchema, optionalGstinSchema, updateGstinSchema };

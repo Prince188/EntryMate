@@ -3,7 +3,7 @@ const Company = require('../models/Company');
 const User = require('../models/User');
 const { Location, Gate } = require('../models/LocationGate');
 const { Visitor, VisitorInvitation, GatePass, VisitorLog, ID_PROOF_TYPES } = require('../models/Visitor');
-const { ApiError, asyncHandler, audit, hashWithPepper, startOfDay, endOfDay } = require('../utils/helpers');
+const { ApiError, asyncHandler, audit, hashWithPepper, startOfDay, endOfDay, requiredPhoneSchema } = require('../utils/helpers');
 const { sendEmail } = require('../services/notificationService');
 const { emitScopedVisitorEvents } = require('../services/realtimeService');
 const { expirePastVisits, isOverstayLog, visitWindow, isMultiDayInvitation } = require('../services/visitLifecycleService');
@@ -170,7 +170,7 @@ async function incrementPassFailure(passId) {
 
 /** Step 1: verify OTP/QR → returns visitor summary for guard to CONFIRM entry (no state change beyond attempt counting). */
 const verifyOtp = asyncHandler(async (req, res) => {
-  const { otp, gateId } = z.object({ otp: z.string().min(4).max(12), gateId: z.string() }).parse(req.body);
+  const { otp, gateId } = z.object({ otp: z.string({ required_error: 'Enter the 6-digit OTP from the visitor pass' }).trim().min(4, 'Enter the 6-digit OTP from the visitor pass').max(12, 'Enter the 6-digit OTP from the visitor pass'), gateId: z.string({ required_error: 'Please select your gate' }).trim().min(1, 'Please select your gate') }).parse(req.body);
   const gate = await verifyCommon(req, { gateId, via: 'otp' });
   assertVerifyNotLocked(req);
   const otpHash = hashWithPepper(otp.trim());
@@ -213,7 +213,7 @@ const verifyOtp = asyncHandler(async (req, res) => {
 });
 
 const verifyQr = asyncHandler(async (req, res) => {
-  const { qrToken, gateId } = z.object({ qrToken: z.string().min(10), gateId: z.string() }).parse(req.body);
+  const { qrToken, gateId } = z.object({ qrToken: z.string({ required_error: 'Scan the QR code on the visitor pass' }).trim().min(10, 'Scan the QR code on the visitor pass'), gateId: z.string({ required_error: 'Please select your gate' }).trim().min(1, 'Please select your gate') }).parse(req.body);
   const gate = await verifyCommon(req, { gateId, via: 'qr' });
   // qrToken may be the raw token, or a JSON/stringified payload containing it, or a full URL
   let raw = qrToken.trim();
@@ -745,16 +745,18 @@ const scanCheckout = asyncHandler(async (req, res) => {
 
 const createWalkIn = asyncHandler(async (req, res) => {
   const data = z.object({
-    visitorName: z.string().trim().min(2), visitorPhone: z.string().trim().min(7),
-    visitorEmail: z.string().trim().email().optional().or(z.literal('')),
+    visitorName: z.string({ required_error: 'Visitor name is required' }).trim().min(2, 'Visitor name must be at least 2 characters'),
+    visitorPhone: requiredPhoneSchema(),
+    visitorEmail: z.string().trim().email('Enter a valid email address').optional().or(z.literal('')),
     visitorOrganization: z.string().trim().optional().default(''),
     vehicleNumber: z.string().trim().optional().default(''),
-    accompanyingCount: z.coerce.number().int().min(0).max(20).optional().default(0),
-    accompanyingNames: z.array(z.string().trim().max(100)).max(20).optional().default([]),
+    accompanyingCount: z.coerce.number().int().min(0, 'Accompanying guests cannot be less than 0').max(20, 'Accompanying guests cannot be more than 20').optional().default(0),
+    accompanyingNames: z.array(z.string().trim().max(100)).max(20, 'Accompanying guests cannot be more than 20').optional().default([]),
     idProofType: z.enum(ID_PROOF_TYPES).optional().default(''),
     idProofLast4: z.string().trim().max(4).regex(/^[A-Za-z0-9]{0,4}$/, 'Enter only the last 4 alphanumeric characters').optional().default(''),
-    hostUserId: z.string(), purpose: z.string().trim().optional().default(''),
-    locationId: z.string().optional(), gateId: z.string(),
+    hostUserId: z.string({ required_error: 'Please select a person to meet (host)' }).trim().min(1, 'Please select a person to meet (host)'),
+    purpose: z.string().trim().optional().default(''),
+    locationId: z.string().optional(), gateId: z.string({ required_error: 'Please select your gate' }).trim().min(1, 'Please select your gate'),
   }).parse(req.body);
   const guestNames = (data.accompanyingNames || []).slice(0, data.accompanyingCount).map((n) => n.trim()).filter(Boolean);
   if (data.accompanyingCount > 0 && guestNames.length < data.accompanyingCount) {
@@ -764,7 +766,8 @@ const createWalkIn = asyncHandler(async (req, res) => {
   const gate = await Gate.findOne({ _id: data.gateId, companyId: req.companyId });
   if (!gate) throw new ApiError(404, 'Gate not found');
   const loc = await Location.findOne({ _id: data.locationId || gate.locationId, companyId: req.companyId });
-  if (!loc || loc.activationStatus !== 'active') throw new ApiError(400, 'Office is inactive', 'LOCATION_INACTIVE');
+  if (!loc || loc.activationStatus !== 'active') throw new ApiError(400, 'Selected location is inactive. Please choose an active location.', 'LOCATION_INACTIVE');
+  if (String(gate.locationId) !== String(loc._id)) throw new ApiError(400, 'Selected gate does not belong to the selected location', 'GATE_LOCATION_MISMATCH');
   const host = await User.findOne({ _id: data.hostUserId, companyId: req.companyId, status: { $ne: 'suspended' } });
   if (!host) throw new ApiError(400, 'Selected employee does not belong to your company', 'TENANT_MISMATCH');
   const company = await Company.findById(req.companyId);
