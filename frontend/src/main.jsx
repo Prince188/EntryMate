@@ -2,6 +2,9 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import './index.css';
+import { initCrashReporter } from './utils/crashReporter';
+
+initCrashReporter();
 
 // Multi-page build: each section also has its own HTML entry point
 // (e.g. /pricing.html, /login.html, /app.html). Normalise the .html
@@ -15,10 +18,14 @@ import './index.css';
   }
 })();
 
-// Guard PWA: register service worker only on /guard scope.
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator && window.location.pathname.startsWith('/guard')) {
+// Register PWA service workers for instant repeat loads (Guard scope + root web app).
+if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw-guard.js', { scope: '/guard' }).catch(() => {});
+    if (window.location.pathname.startsWith('/guard')) {
+      navigator.serviceWorker.register('/sw-guard.js', { scope: '/guard' }).catch(() => {});
+    } else {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+    }
   });
 }
 

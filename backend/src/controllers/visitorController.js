@@ -5,7 +5,7 @@ const { isHrOrManager } = require('../models/User');
 const { Location, Gate } = require('../models/LocationGate');
 const { Visitor, VisitorInvitation, RegistrationLink, GatePass, ID_PROOF_TYPES } = require('../models/Visitor');
 const { Notification } = require('../models/AuditNotification');
-const { ApiError, asyncHandler, audit, paginate, sendList, randomToken, hashWithPepper, sha256, startOfDay, endOfDay, normalizePhone, requiredPhoneSchema } = require('../utils/helpers');
+const { ApiError, asyncHandler, audit, paginate, cursorPaginateQuery, sendList, randomToken, hashWithPepper, sha256, escapeRegex, startOfDay, endOfDay, normalizePhone, requiredPhoneSchema } = require('../utils/helpers');
 const { issueGatePass, invalidateGatePass } = require('../services/gatePassService');
 const { sendEmail } = require('../services/notificationService');
 const { emitScopedVisitorEvents, emitToRooms } = require('../services/realtimeService');
@@ -286,8 +286,16 @@ const listVisitors = asyncHandler(async (req, res) => {
     if (from) q.$and = [...(q.$and || []), { $or: [{ visitEndDate: { $gte: from } }, { visitEndDate: null, visitDate: { $gte: from } }, { visitEndDate: { $exists: false }, visitDate: { $gte: from } }] }];
   }
   if (req.query.search) {
-    const visitors = await Visitor.find({ companyId: req.companyId, $or: [{ fullName: { $regex: req.query.search, $options: 'i' } }, { phone: { $regex: req.query.search } }, { email: { $regex: req.query.search, $options: 'i' } }] }).select('_id').lean();
-    const searchOr = [{ visitorId: { $in: visitors.map((v) => v._id) } }, { referenceId: { $regex: req.query.search, $options: 'i' } }];
+    const escaped = escapeRegex(String(req.query.search).trim());
+    const visitors = await Visitor.find({
+      companyId: req.companyId,
+      $or: [
+        { fullName: { $regex: escaped, $options: 'i' } },
+        { phone: { $regex: escaped } },
+        { email: { $regex: escaped, $options: 'i' } },
+      ],
+    }).select('_id').lean();
+    const searchOr = [{ visitorId: { $in: visitors.map((v) => v._id) } }, { referenceId: { $regex: escaped, $options: 'i' } }];
     if (q.$or) {
       q.$and = [{ $or: q.$or }, { $or: searchOr }];
       delete q.$or;
@@ -295,22 +303,56 @@ const listVisitors = asyncHandler(async (req, res) => {
       q.$or = searchOr;
     }
   }
+  const { VisitorLog } = require('../models/Visitor');
+  const attachVisitorMeta = async (items) => {
+    const invIds = items.map((inv) => inv._id);
+    if (!invIds.length) return [];
+    const [passes, logs] = await Promise.all([
+      GatePass.find({ visitorInvitationId: { $in: invIds } }).select('visitorInvitationId status validUntil otpExpiresAt usedAt').lean(),
+      VisitorLog.find({ visitorInvitationId: { $in: invIds } }).sort({ checkInTime: -1 }).lean(),
+    ]);
+    const passByInv = new Map(passes.map((p) => [String(p.visitorInvitationId), p]));
+    const logByInv = new Map();
+    const countByInv = new Map();
+    for (const l of logs) {
+      const k = String(l.visitorInvitationId);
+      if (!logByInv.has(k)) logByInv.set(k, l);
+      countByInv.set(k, (countByInv.get(k) || 0) + 1);
+    }
+    return items.map((inv) => {
+      const k = String(inv._id);
+      return {
+        ...inv,
+        gatePass: passByInv.get(k) || null,
+        log: logByInv.get(k) || null,
+        logCount: countByInv.get(k) || 0,
+      };
+    });
+  };
+  if (req.query.cursor !== undefined) {
+    const result = await cursorPaginateQuery(VisitorInvitation, q, {
+      cursor: req.query.cursor,
+      limit: req.query.limit,
+      sortField: 'visitDate',
+      sortOrder: -1,
+      populate: [
+        'visitorId',
+        ['hostUserId', 'fullName email phone department'],
+        ['locationId', 'locationName locationId'],
+        ['gateId', 'gateName gateId gateType'],
+        ['approvedBy', 'fullName'],
+      ],
+    });
+    const data = await attachVisitorMeta(result.items);
+    return sendList(res, data, result.meta);
+  }
   const total = await VisitorInvitation.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
   const items = await VisitorInvitation.find(q).sort({ visitDate: -1, createdAt: -1 }).skip(skip).limit(limit)
     .populate('visitorId').populate('hostUserId', 'fullName email phone department')
     .populate('locationId', 'locationName locationId').populate('gateId', 'gateName gateId gateType')
     .populate('approvedBy', 'fullName').lean();
-  // attach gate pass meta (no secrets) + log status
-  const { VisitorLog } = require('../models/Visitor');
-  const data = await Promise.all(items.map(async (inv) => {
-    const [pass, log, logCount] = await Promise.all([
-      GatePass.findOne({ visitorInvitationId: inv._id }).select('status validUntil otpExpiresAt usedAt').lean(),
-      VisitorLog.findOne({ visitorInvitationId: inv._id }).sort({ checkInTime: -1 }).lean(),
-      VisitorLog.countDocuments({ visitorInvitationId: inv._id }),
-    ]);
-    return { ...inv, gatePass: pass, log, logCount };
-  }));
+  const data = await attachVisitorMeta(items);
   sendList(res, data, { page, limit, total, totalPages });
 });
 

@@ -1,4 +1,6 @@
 const { ApiError } = require('../utils/helpers');
+const logger = require('../utils/logger');
+const { captureException } = require('../utils/errorReporter');
 
 const FIELD_LABELS = {
   visitorPhone: 'Mobile number', phone: 'Mobile number', adminPhone: 'Admin mobile number',
@@ -29,30 +31,42 @@ function formatZodIssues(issues) {
 }
 
 function notFound(req, res) {
-  res.status(404).json({ success: false, code: 'NOT_FOUND', message: `Route ${req.originalUrl} not found` });
+  res.status(404).json({ success: false, code: 'NOT_FOUND', message: `Route ${req.originalUrl} not found`, traceId: req.traceId });
 }
 
 // Centralised error handler — consistent API response format everywhere
 function errorHandler(err, req, res, next) {
+  const traceId = req.traceId;
   if (err instanceof ApiError) {
-    return res.status(err.status).json({ success: false, code: err.code, message: err.message });
+    return res.status(err.status).json({ success: false, code: err.code, message: err.message, traceId });
   }
   if (err.name === 'ZodError') {
     const issues = err.errors || err.issues || [];
     const message = formatZodIssues(issues) || 'Please check the highlighted fields and try again';
     const errors = issues.map((i) => ({ ...i, field: (i.path || []).join('.') }));
-    return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', message, errors });
+    return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', message, errors, traceId });
   }
   if (err.code === 11000) {
     const field = Object.keys(err.keyValue || {})[0] || 'value';
-    return res.status(409).json({ success: false, code: 'DUPLICATE', message: `A record with this ${field} already exists` });
+    return res.status(409).json({ success: false, code: 'DUPLICATE', message: `A record with this ${field} already exists`, traceId });
   }
   if (err.name === 'ValidationError') {
     const details = Object.values(err.errors || {}).map((e) => e.message).filter(Boolean);
-    return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', message: details.length ? details.join('; ') : err.message });
+    return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', message: details.length ? details.join('; ') : err.message, traceId });
   }
-  console.error(err);
-  return res.status(500).json({ success: false, code: 'SERVER_ERROR', message: 'Internal server error' });
+  logger.error('http.unhandled_error', {
+    traceId,
+    method: req.method,
+    path: req.originalUrl,
+    error: err,
+  });
+  captureException(err, {
+    traceId,
+    companyId: req.companyId,
+    userId: req.user?._id,
+    extra: { method: req.method, path: req.originalUrl },
+  });
+  return res.status(500).json({ success: false, code: 'SERVER_ERROR', message: 'Internal server error', traceId });
 }
 
 module.exports = { notFound, errorHandler, formatZodIssues };

@@ -2,7 +2,8 @@ const { VisitorInvitation, VisitorLog } = require('../models/Visitor');
 const Company = require('../models/Company');
 const { Gate } = require('../models/LocationGate');
 const { isHrOrManager } = require('../models/User');
-const { ApiError, asyncHandler, startOfDay, endOfDay } = require('../utils/helpers');
+const { ApiError, asyncHandler, startOfDay, endOfDay, paginate, sendList } = require('../utils/helpers');
+const { analyticsReadPreference } = require('../config/db');
 const { buildVisitorsWorkbook } = require('../services/reportExcelService');
 
 function dateRange(req) {
@@ -53,14 +54,15 @@ function toCsv(rows, headers) {
 
 const visitorsReport = asyncHandler(async (req, res) => {
   const q = baseQuery(req);
+  const readPref = analyticsReadPreference();
   const [total, byStatusAgg, dailyAgg] = await Promise.all([
-    VisitorInvitation.countDocuments(q),
-    VisitorInvitation.aggregate([{ $match: q }, { $group: { _id: '$approvalStatus', count: { $sum: 1 } } }]),
+    VisitorInvitation.countDocuments(q).read(readPref),
+    VisitorInvitation.aggregate([{ $match: q }, { $group: { _id: '$approvalStatus', count: { $sum: 1 } } }]).read(readPref),
     VisitorInvitation.aggregate([
       { $match: q },
       { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$visitDate' } }, count: { $sum: 1 } } },
       { $sort: { _id: 1 } },
-    ]),
+    ]).read(readPref),
   ]);
   const byStatus = Object.fromEntries(byStatusAgg.map((r) => [r._id, r.count]));
   let rows = null;
@@ -146,20 +148,31 @@ const visitorsReport = asyncHandler(async (req, res) => {
 
 async function groupReport(req, res, field, populatePath, labelKey) {
   const q = baseQuery(req);
+  const readPref = analyticsReadPreference();
   const rows = await VisitorInvitation.aggregate([
     { $match: q },
     { $group: { _id: `$${field}`, count: { $sum: 1 }, approved: { $sum: { $cond: [{ $eq: ['$approvalStatus', 'approved'] }, 1, 0] } }, checkedIn: { $sum: { $cond: [{ $eq: ['$approvalStatus', 'checked_in'] }, 1, 0] } } } },
     { $sort: { count: -1 } },
-  ]);
-  const data = await Promise.all(rows.map(async (r) => {
+  ]).read(readPref);
+
+  let docById = new Map();
+  if (populatePath) {
+    const ids = rows.map((r) => r._id).filter(Boolean);
+    if (ids.length) {
+      const Model = populatePath === 'locationId' ? require('../models/LocationGate').Location : populatePath === 'gateId' ? require('../models/LocationGate').Gate : require('../models/User');
+      const docs = await Model.find({ _id: { $in: ids } }).select(labelKey).read(readPref).lean();
+      docById = new Map(docs.map((d) => [String(d._id), d]));
+    }
+  }
+
+  const data = rows.map((r) => {
     let label = '—';
     if (r._id && populatePath) {
-      const Model = populatePath === 'locationId' ? require('../models/LocationGate').Location : populatePath === 'gateId' ? require('../models/LocationGate').Gate : require('../models/User');
-      const doc = await Model.findById(r._id).select(labelKey).lean();
+      const doc = docById.get(String(r._id));
       label = doc ? (doc.locationName || doc.gateName || doc.fullName || '—') : 'Deleted';
     } else if (r._id) label = String(r._id);
     return { id: r._id, label, count: r.count, approved: r.approved, checkedIn: r.checkedIn };
-  }));
+  });
   if (req.query.export === 'csv') {
     const csv = toCsv(data, [{ key: 'label', label: 'Name' }, { key: 'count', label: 'Visitors' }, { key: 'approved', label: 'Approved' }, { key: 'checkedIn', label: 'CheckedIn' }]);
     res.setHeader('Content-Type', 'text/csv');
@@ -177,6 +190,7 @@ const guardReport = asyncHandler(async (req, res) => {
   if (!['company_admin', 'security_supervisor', 'super_admin'].includes(req.user.role)) {
     throw new ApiError(403, 'Only Company Admin or Security Supervisor can view guard activity reports', 'FORBIDDEN');
   }
+  const readPref = analyticsReadPreference();
   const q = { companyId: oid(req.companyId) };
   if (req.query.from || req.query.to) q.checkInTime = dateRange(req);
   if (req.user.role === 'security_guard') q.checkedInBy = oid(req.user._id.toString());
@@ -184,25 +198,49 @@ const guardReport = asyncHandler(async (req, res) => {
     { $match: q },
     { $group: { _id: '$checkedInBy', checkIns: { $sum: 1 }, checkOuts: { $sum: { $cond: [{ $ne: ['$checkOutTime', null] }, 1, 0] } } } },
     { $sort: { checkIns: -1 } },
-  ]);
+  ]).read(readPref);
   const User = require('../models/User');
-  const data = await Promise.all(rows.map(async (r) => {
-    const u = await User.findById(r._id).select('fullName email role').lean();
-    return { guardId: r._id, guard: u, checkIns: r.checkIns, checkOuts: r.checkOuts };
+  const guardIds = rows.map((r) => r._id).filter(Boolean);
+  const guards = guardIds.length
+    ? await User.find({ _id: { $in: guardIds } }).select('fullName email role').read(readPref).lean()
+    : [];
+  const guardById = new Map(guards.map((g) => [String(g._id), g]));
+  const data = rows.map((r) => ({
+    guardId: r._id,
+    guard: guardById.get(String(r._id)) || null,
+    checkIns: r.checkIns,
+    checkOuts: r.checkOuts,
   }));
   res.json({ success: true, data });
 });
 
 const entryExitReport = asyncHandler(async (req, res) => {
   const q = baseQuery(req);
-  const items = await VisitorInvitation.find(q).sort({ visitDate: -1 }).limit(500)
-    .populate('visitorId').populate('hostUserId', 'fullName').populate('locationId', 'locationName').populate('gateId', 'gateName').lean();
-  const data = await Promise.all(items.map(async (inv) => {
-    const log = await VisitorLog.findOne({ visitorInvitationId: inv._id }).sort({ checkInTime: -1 })
-      .populate('entryGateId', 'gateName').populate('exitGateId', 'gateName').populate('checkedInBy', 'fullName').populate('checkedOutBy', 'fullName').lean();
+  const readPref = analyticsReadPreference();
+  const total = await VisitorInvitation.countDocuments(q).read(readPref);
+  const { page, limit, skip, totalPages } = req.query.page || req.query.limit
+    ? paginate(req, total)
+    : { page: 1, limit: 500, skip: 0, totalPages: 1 };
+  const items = await VisitorInvitation.find(q).sort({ visitDate: -1 }).skip(skip).limit(limit)
+    .populate('visitorId').populate('hostUserId', 'fullName').populate('locationId', 'locationName').populate('gateId', 'gateName').read(readPref).lean();
+  const invIds = items.map((i) => i._id);
+  const logs = invIds.length
+    ? await VisitorLog.find({ visitorInvitationId: { $in: invIds } }).sort({ checkInTime: -1 })
+        .populate('entryGateId', 'gateName').populate('exitGateId', 'gateName').populate('checkedInBy', 'fullName').populate('checkedOutBy', 'fullName').read(readPref).lean()
+    : [];
+  const logByInv = new Map();
+  for (const l of logs) {
+    const k = String(l.visitorInvitationId);
+    if (!logByInv.has(k)) logByInv.set(k, l);
+  }
+  const data = items.map((inv) => {
+    const log = logByInv.get(String(inv._id)) || null;
     const waitMins = log?.checkInTime && inv.createdAt ? Math.max(0, Math.round((new Date(log.checkInTime) - new Date(inv.createdAt)) / 60000)) : null;
     return { invitation: inv, log, waitMinutesApprox: waitMins };
-  }));
+  });
+  if (req.query.page || req.query.limit) {
+    return sendList(res, data, { page, limit, total, totalPages });
+  }
   res.json({ success: true, data });
 });
 

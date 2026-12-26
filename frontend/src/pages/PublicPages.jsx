@@ -7,6 +7,7 @@ import { PublicHeader } from '../components/Layout';
 import { VisitorPass } from './public/PublicLayout';
 import { Button, Card, Field, Input, PhoneInput, Select, Textarea, Spinner, isValidEmail, isValidIndianPhone, phoneDigits } from '../components/ui';
 import { IN_RUPEE, fmtDate, todayISO, ID_PROOF_LABELS } from '../utils/format';
+import { optimizeImageUrl } from '../utils/image';
 import { ReceptionIllustration } from './public/WorkplaceIllustrations';
 import BrandLogo from '../components/BrandLogo';
 import './public/login-theme.css';
@@ -66,7 +67,15 @@ export function LandingPage() {
           </div>
           <div className="relative hidden lg:block">
             <Card className="p-2 shadow-2xl rotate-1">
-              <img src="https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=1100&q=80" alt="Modern office building" className="rounded-xl h-72 w-full object-cover" />
+              <img
+                src={optimizeImageUrl('https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&w=1100&q=80', { width: 1100 })}
+                alt="Modern office building"
+                width={1100}
+                height={288}
+                loading="lazy"
+                decoding="async"
+                className="rounded-xl h-72 w-full object-cover"
+              />
             </Card>
             <Card className="absolute -bottom-8 -left-6 w-72 p-4 shadow-xl -rotate-2">
               <div className="flex items-center gap-3">
@@ -543,7 +552,7 @@ export function VisitorRegistrationPage() {
                   <div className="flex items-center gap-3">
                     {form.photograph ? (
                       <>
-                        <img src={form.photograph} alt="Visitor preview" className="h-12 w-12 rounded-md object-cover border border-[#DCE5EE]" />
+                        <img src={form.photograph} alt="Visitor preview" width={48} height={48} loading="lazy" decoding="async" className="h-12 w-12 rounded-md object-cover border border-[#DCE5EE]" />
                         <Button type="button" variant="secondary" onClick={() => setForm((f) => ({ ...f, photograph: '' }))}><Trash2 className="h-3.5 w-3.5" /> Remove</Button>
                       </>
                     ) : (

@@ -2,7 +2,12 @@ import axios from 'axios';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';
 
-const client = axios.create({ baseURL: API_BASE, withCredentials: true });
+const client = axios.create({
+  baseURL: API_BASE,
+  withCredentials: true,
+  timeout: 15000,
+  headers: { 'X-Requested-With': 'XMLHttpRequest' },
+});
 
 const TOKEN_KEY = 'entrymate_access_token';
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -27,7 +32,11 @@ client.interceptors.response.use(
       original._retry = true;
       try {
         if (!refreshing) {
-          refreshing = axios.post(`${API_BASE}/auth/refresh`, {}, { withCredentials: true })
+          refreshing = axios.post(`${API_BASE}/auth/refresh`, {}, {
+            withCredentials: true,
+            timeout: 15000,
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          })
             .then((r) => { setToken(r.data.data.accessToken); return r.data.data.accessToken; })
             .finally(() => { refreshing = null; });
         }

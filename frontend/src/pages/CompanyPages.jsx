@@ -12,8 +12,9 @@ import { useSocketEvent } from '../context/SocketContext';
 import { companyDestinations } from '../components/companyDestinations';
 import AnimatedNumber from '../components/AnimatedNumber';
 import LinkDetailsModal from '../components/LinkDetailsModal';
-import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, PhoneInput, Select, Spinner, StatCard, Textarea, Toast, inputCls, isValidEmail, isValidIndianPhone, phoneDigits, tdCls, thCls, useToast } from '../components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, PhoneInput, Select, Spinner, StatCard, TableSkeleton, Textarea, Toast, inputCls, isValidEmail, isValidIndianPhone, phoneDigits, tdCls, thCls, useToast } from '../components/ui';
 import { IN_RUPEE, fmtDate, fmtDateTime, durationMins, todayISO, statusLabel, formatIdProof, formatAccompanying, COMPANY_STAFF_ROLES, isHrOrManager } from '../utils/format';
+import { useDebounce } from '../utils/useDebounce';
 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
@@ -670,6 +671,7 @@ export function VisitorsPage() {
   const [filters, setFilters] = useState(() => ({
     search: '', status: searchParams.get('status') || '', date: searchParams.get('date') || '', gateId: '', department: '',
   }));
+  const debouncedSearch = useDebounce(filters.search, 300);
   const [gates, setGates] = useState([]);
   const [selected, setSelected] = useState(null);
   const [passToShow, setPassToShow] = useState(null);
@@ -687,12 +689,13 @@ export function VisitorsPage() {
 
   const load = useCallback(async (page = 1) => {
     const params = { page, limit: 20 };
-    Object.entries(filters).forEach(([k, v]) => { if (v) params[k === 'date' ? 'date' : k] = v; });
+    const effectiveFilters = { ...filters, search: debouncedSearch };
+    Object.entries(effectiveFilters).forEach(([k, v]) => { if (v) params[k === 'date' ? 'date' : k] = v; });
     try {
       const { data } = await client.get('/visitors', { params });
       setItems(data.data); setMeta(data.meta);
     } catch (e) { show(apiErrorMessage(e, 'Could not load visitors'), 'error'); setItems([]); }
-  }, [filters, show]);
+  }, [debouncedSearch, filters.status, filters.date, filters.gateId, filters.department, show]);
   useEffect(() => { load(1); }, [load]);
   useEffect(() => { fetchAll('/gates').then(setGates).catch(() => {}); }, []);
   useEffect(() => {
@@ -849,7 +852,7 @@ export function VisitorsPage() {
       </Card>
 
       <Card className="workspace-data-table">
-        {items === null ? <Spinner /> : items.length === 0 ? (
+        {items === null ? <TableSkeleton rows={6} cols={7} /> : items.length === 0 ? (
           <EmptyState icon={Users} title="No visitors found" message="Try a different date or filter — or create a new invitation." action={<Link to="/app/invitations/new"><Button>New Invitation</Button></Link>} />
         ) : (
           <div className="overflow-x-auto">

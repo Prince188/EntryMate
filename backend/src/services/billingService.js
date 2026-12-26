@@ -1,7 +1,7 @@
 const { Invoice, SubscriptionPlan, Subscription } = require('../models/Subscription');
 const Company = require('../models/Company');
 const User = require('../models/User');
-const { ApiError, audit } = require('../utils/helpers');
+const { ApiError, audit, runInTransaction } = require('../utils/helpers');
 const { applyPlan, usageSummary } = require('./subscriptionService');
 const { sendEmail } = require('./notificationService');
 const { emitCompanyAdmins, emitSuperAdmin } = require('./realtimeService');
@@ -134,36 +134,48 @@ async function finalizePaidOrder({ orderId, cfPaymentId = '', source = 'verify' 
   if (!orderId) throw new ApiError(400, 'orderId is required', 'VALIDATION_ERROR');
 
   const invoiceNumber = await nextInvoiceNumber();
-  const invoice = await Invoice.findOneAndUpdate(
-    { orderId, status: { $ne: 'paid' } },
-    { $set: { status: 'paid', cfPaymentId: String(cfPaymentId || ''), paidAt: new Date(), invoiceNumber } },
-    { new: true }
-  );
+  const txResult = await runInTransaction(async (session) => {
+    const sOpts = session ? { session } : {};
+    const invoice = await Invoice.findOneAndUpdate(
+      { orderId, status: { $ne: 'paid' } },
+      { $set: { status: 'paid', cfPaymentId: String(cfPaymentId || ''), paidAt: new Date(), invoiceNumber } },
+      { new: true, ...sOpts }
+    );
 
-  if (!invoice) {
-    const existing = await Invoice.findOne({ orderId });
-    if (!existing) throw new ApiError(404, 'Invoice not found for this order', 'INVOICE_NOT_FOUND');
-    if (existing.status === 'paid') {
-      const subscription = await Subscription.findOne({ companyId: existing.companyId }).populate('planId');
-      return { alreadyProcessed: true, invoice: existing, subscription };
+    if (!invoice) {
+      const existing = await Invoice.findOne({ orderId }).session(session || null);
+      if (!existing) throw new ApiError(404, 'Invoice not found for this order', 'INVOICE_NOT_FOUND');
+      if (existing.status === 'paid') {
+        const subscription = await Subscription.findOne({ companyId: existing.companyId }).populate('planId').session(session || null);
+        return { alreadyProcessed: true, invoice: existing, subscription, plan: null };
+      }
+      throw new ApiError(409, 'Order could not be finalized', 'ORDER_NOT_FINALIZABLE');
     }
-    throw new ApiError(409, 'Order could not be finalized', 'ORDER_NOT_FINALIZABLE');
-  }
 
-  const plan = await SubscriptionPlan.findById(invoice.planId);
-  if (!plan) throw new ApiError(404, 'Plan for this invoice no longer exists', 'PLAN_NOT_FOUND');
+    const plan = await SubscriptionPlan.findById(invoice.planId).session(session || null);
+    if (!plan) throw new ApiError(404, 'Plan for this invoice no longer exists', 'PLAN_NOT_FOUND');
 
-  const sub = await applyPlan(invoice.companyId, plan, {
-    billingCycle: invoice.billingCycle === 'annual' ? 'annual' : 'monthly',
-    months: invoice.billingCycle === 'annual' ? 12 : 1,
-    paymentStatus: 'paid',
-    subscriptionStatus: 'active',
-    amount: invoice.totalAmount,
-    carryForward: invoice.action === 'renew',
+    const sub = await applyPlan(invoice.companyId, plan, {
+      billingCycle: invoice.billingCycle === 'annual' ? 'annual' : 'monthly',
+      months: invoice.billingCycle === 'annual' ? 12 : 1,
+      paymentStatus: 'paid',
+      subscriptionStatus: 'active',
+      amount: invoice.totalAmount,
+      carryForward: invoice.action === 'renew',
+      session,
+    });
+
+    invoice.subscriptionId = sub._id;
+    await invoice.save(sOpts);
+
+    return { alreadyProcessed: false, invoice, subscription: sub, plan };
   });
 
-  invoice.subscriptionId = sub._id;
-  await invoice.save();
+  if (txResult.alreadyProcessed) {
+    return { alreadyProcessed: true, invoice: txResult.invoice, subscription: txResult.subscription };
+  }
+
+  const { invoice, subscription: sub, plan } = txResult;
 
   await audit(null, 'billing.payment_verified', 'Invoice', invoice._id, {
     orderId,

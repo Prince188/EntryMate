@@ -11,11 +11,26 @@ const reports = require('../controllers/reportController');
 const renewals = require('../controllers/renewalController');
 const billing = require('../controllers/billingController');
 const { requireAuth, requireRole, requireCompany } = require('../middleware/auth');
+const { verifyCookieMutationOrigin } = require('../middleware/security');
+const { idempotencyMiddleware } = require('../middleware/idempotency');
+const cache = require('../services/cacheService');
+const { getMetricsSnapshot } = require('../services/metricsService');
+const { getQueueStats } = require('../services/queueService');
 const { ApiError } = require('../utils/helpers');
 
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: process.env.NODE_ENV === 'test' ? 5000 : Number(process.env.API_RATE_LIMIT_MAX || 300),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, code: 'RATE_LIMITED', message: 'Too many requests. Slow down and try again.' },
+});
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false, message: { success: false, code: 'RATE_LIMITED', message: 'Too many attempts. Try again later.' } });
 const publicLimiter = rateLimit({ windowMs: 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false, message: { success: false, code: 'RATE_LIMITED', message: 'Too many requests. Try again later.' } });
 const otpLimiter = rateLimit({ windowMs: 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false, message: { success: false, code: 'RATE_LIMITED', message: 'Too many verification attempts. Wait a minute and retry.' } });
+const idempotent = idempotencyMiddleware();
+
+router.use(apiLimiter);
 
 const { HR_MANAGER_ROLES, COMPANY_STAFF_ROLES } = require('../models/User');
 const adminOnly = [requireAuth, requireRole('super_admin')];
@@ -38,22 +53,34 @@ router.get('/ready', async (req, res) => {
   }
 });
 
+// metrics (guarded by METRICS_TOKEN in production, or open in dev/test)
+router.get('/metrics', async (req, res) => {
+  const token = process.env.METRICS_TOKEN;
+  if (process.env.NODE_ENV === 'production' && (!token || req.headers['x-metrics-token'] !== token)) {
+    return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Metrics access denied' });
+  }
+  const queue = await getQueueStats();
+  res.json({ success: true, data: { ...getMetricsSnapshot(), cache: cache.cacheStats(), queue } });
+});
+
 // ---------- Auth ----------
 router.post('/auth/register-company', authLimiter, auth.registerCompany);
 router.post('/auth/login', authLimiter, auth.login);
-router.post('/auth/refresh', auth.refresh);
-router.post('/auth/logout', auth.logout);
+router.post('/auth/refresh', verifyCookieMutationOrigin, auth.refresh);
+router.post('/auth/logout', verifyCookieMutationOrigin, auth.logout);
 router.post('/auth/forgot-password', authLimiter, auth.forgotPassword);
 router.post('/auth/reset-password', authLimiter, auth.resetPassword);
 router.get('/auth/activate-account', auth.verifyActivationToken);
 router.post('/auth/activate-account', authLimiter, auth.activateAccount);
 router.get('/auth/me', requireAuth, auth.me);
 
-// public plans (for pricing page)
+// public plans (for pricing page, cached in Redis/memory)
 router.get('/public/plans', async (req, res, next) => {
   try {
-    const { SubscriptionPlan } = require('../models/Subscription');
-    const plans = await SubscriptionPlan.find({ isActive: true }).sort({ monthlyPrice: 1 }).lean();
+    const plans = await cache.wrap('public:plans', 300, async () => {
+      const { SubscriptionPlan } = require('../models/Subscription');
+      return SubscriptionPlan.find({ isActive: true }).sort({ monthlyPrice: 1 }).lean();
+    });
     res.json({ success: true, data: plans });
   } catch (e) { next(e); }
 });
@@ -81,6 +108,10 @@ router.patch('/admin/locations/:id/activation', ...adminOnly, admin.setLocationA
 router.get('/admin/transactions', ...adminOnly, admin.transactions);
 router.get('/admin/audit-logs', ...adminOnly, admin.auditLogs);
 router.get('/admin/settings', ...adminOnly, admin.platformSettings);
+router.get('/admin/metrics', ...adminOnly, admin.getMetrics);
+router.get('/admin/dlq', ...adminOnly, admin.listDlqJobs);
+router.post('/admin/dlq/:id/replay', ...adminOnly, admin.replayDlq);
+router.patch('/admin/dlq/:id/resolve', ...adminOnly, admin.resolveDlq);
 
 // ---------- Company ----------
 router.get('/companies/me', ...companyAuth, company.getMyCompany);
@@ -96,7 +127,7 @@ router.post('/companies/notifications/:id/retry', ...companyAdmin, company.retry
 
 // ---------- Billing / Cashfree payments ----------
 router.get('/billing/quote', ...companyAdmin, billing.quoteCheckout);
-router.post('/billing/checkout-order', ...companyAdmin, billing.createCheckoutOrder);
+router.post('/billing/checkout-order', ...companyAdmin, idempotent, billing.createCheckoutOrder);
 router.post('/billing/verify-order', ...companyAdmin, billing.verifyOrder);
 router.get('/billing/invoices/:id/pdf', requireAuth, requireRole('company_admin', 'super_admin'), billing.downloadInvoicePdf);
 router.post('/webhooks/cashfree', billing.cashfreeWebhook);
@@ -124,7 +155,7 @@ router.patch('/users/:id', ...companyAdmin, company.updateUser);
 router.patch('/users/:id/status', ...companyAdmin, company.setUserStatus);
 
 // ---------- Visitors / invitations / links / approvals ----------
-router.post('/visitors/invitations', ...staff, visitor.createInvitation);
+router.post('/visitors/invitations', ...staff, idempotent, visitor.createInvitation);
 router.post('/visitors/bulk-import', ...adminHr, visitor.bulkImportInvitations);
 router.get('/visitors', ...staff, visitor.listVisitors);
 router.get('/visitors/:id', ...staff, visitor.getVisitor);
@@ -152,15 +183,15 @@ router.post('/public/registration/:token/submit', publicLimiter, visitor.submitP
 router.get('/gate/dashboard', ...guardOrSupervisor, gate.gateDashboard);
 router.post('/gate/verify-otp', ...guardOrSupervisor, otpLimiter, gate.verifyOtp);
 router.post('/gate/verify-qr', ...guardOrSupervisor, otpLimiter, gate.verifyQr);
-router.post('/gate/check-in', ...guardOrSupervisor, gate.checkIn);
-router.post('/gate/check-out', ...guardOrSupervisor, gate.checkOut);
+router.post('/gate/check-in', ...guardOrSupervisor, idempotent, gate.checkIn);
+router.post('/gate/check-out', ...guardOrSupervisor, idempotent, gate.checkOut);
 router.post('/gate/manual-check-out/:id', ...companyAdmin, gate.manualCheckOut);
 router.post('/gate/clear-stale', requireAuth, requireCompany, requireRole('company_admin', 'security_supervisor'), gate.clearStale);
-router.post('/gate/scan-checkout', ...guardOrSupervisor, gate.scanCheckout);
+router.post('/gate/scan-checkout', ...guardOrSupervisor, idempotent, gate.scanCheckout);
 router.get('/gate/current-visitors', ...guardOrSupervisor, gate.currentVisitors);
 router.get('/gate/expected', ...guardOrSupervisor, gate.expectedVisitors);
 router.get('/gate/history', ...guardOrSupervisor, gate.gateHistory);
-router.post('/gate/walk-in', ...guardOrSupervisor, gate.createWalkIn);
+router.post('/gate/walk-in', ...guardOrSupervisor, idempotent, gate.createWalkIn);
 
 // ---------- Reports ----------
 const reportRoles = [requireAuth, requireCompany, requireRole(...COMPANY_STAFF_ROLES, 'security_supervisor', 'super_admin')];

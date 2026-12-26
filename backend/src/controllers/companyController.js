@@ -6,7 +6,8 @@ const { Location, Gate, GATE_TYPES } = require('../models/LocationGate');
 const { VisitorInvitation, VisitorLog } = require('../models/Visitor');
 const { SubscriptionPlan, Invoice } = require('../models/Subscription');
 const { AuditLog } = require('../models/AuditNotification');
-const { ApiError, asyncHandler, audit, paginate, sendList, startOfDay, endOfDay, randomToken, sha256, optionalPhoneSchema, updatePhoneSchema, optionalPostalCodeSchema, updatePostalCodeSchema, updateGstinSchema } = require('../utils/helpers');
+const { ApiError, asyncHandler, audit, paginate, cursorPaginateQuery, sendList, escapeRegex, startOfDay, endOfDay, randomToken, sha256, optionalPhoneSchema, updatePhoneSchema, optionalPostalCodeSchema, updatePostalCodeSchema, updateGstinSchema } = require('../utils/helpers');
+const cache = require('../services/cacheService');
 const { usageSummary, assertCanActivateLocation, assertCanActivateGate, assertCanAddUser, applyPlan } = require('../services/subscriptionService');
 const { sendEmail } = require('../services/notificationService');
 const { emitToRooms, emitCompanyAdmins } = require('../services/realtimeService');
@@ -45,10 +46,13 @@ async function getCompanyOffice(companyId) {
 }
 
 const getMyCompany = asyncHandler(async (req, res) => {
-  const company = await Company.findById(req.companyId);
-  if (!company) throw new ApiError(404, 'Company not found');
-  const [usage, office] = await Promise.all([usageSummary(req.companyId), getCompanyOffice(req.companyId)]);
-  res.json({ success: true, data: { company, office, ...usage } });
+  const data = await cache.wrap(`company:me:${req.companyId}`, 30, async () => {
+    const company = await Company.findById(req.companyId).lean();
+    if (!company) throw new ApiError(404, 'Company not found');
+    const [usage, office] = await Promise.all([usageSummary(req.companyId), getCompanyOffice(req.companyId)]);
+    return { company, office, ...usage };
+  });
+  res.json({ success: true, data });
 });
 
 const updateMyCompany = asyncHandler(async (req, res) => {
@@ -79,6 +83,8 @@ const updateMyCompany = asyncHandler(async (req, res) => {
   if (Object.keys(officePatch).length) {
     await Location.findOneAndUpdate({ companyId: req.companyId }, officePatch);
   }
+  await cache.delPrefix(`company:${req.companyId}`);
+  await cache.del(`company:me:${req.companyId}`);
   await audit(req, 'company.updated', 'Company', company._id, Object.keys(data));
   res.json({ success: true, data: company });
 });
@@ -242,12 +248,21 @@ const listLocations = asyncHandler(async (req, res) => {
   const total = await Location.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
   const locs = await Location.find(q).sort({ createdAt: 1 }).skip(skip).limit(limit).lean();
-  const data = await Promise.all(locs.map(async (l) => ({
+  const locIds = locs.map((l) => l._id);
+  const [gateAgg, activeGateAgg, todayAgg] = locIds.length ? await Promise.all([
+    Gate.aggregate([{ $match: { locationId: { $in: locIds } } }, { $group: { _id: '$locationId', count: { $sum: 1 } } }]),
+    Gate.aggregate([{ $match: { locationId: { $in: locIds }, status: 'active' } }, { $group: { _id: '$locationId', count: { $sum: 1 } } }]),
+    VisitorInvitation.aggregate([{ $match: { locationId: { $in: locIds }, visitDate: { $gte: startOfDay(), $lte: endOfDay() } } }, { $group: { _id: '$locationId', count: { $sum: 1 } } }]),
+  ]) : [[], [], []];
+  const gateMap = new Map(gateAgg.map((r) => [String(r._id), r.count]));
+  const activeGateMap = new Map(activeGateAgg.map((r) => [String(r._id), r.count]));
+  const todayMap = new Map(todayAgg.map((r) => [String(r._id), r.count]));
+  const data = locs.map((l) => ({
     ...l,
-    gateCount: await Gate.countDocuments({ locationId: l._id }),
-    activeGateCount: await Gate.countDocuments({ locationId: l._id, status: 'active' }),
-    visitorsToday: await VisitorInvitation.countDocuments({ locationId: l._id, visitDate: { $gte: startOfDay(), $lte: endOfDay() } }),
-  })));
+    gateCount: gateMap.get(String(l._id)) || 0,
+    activeGateCount: activeGateMap.get(String(l._id)) || 0,
+    visitorsToday: todayMap.get(String(l._id)) || 0,
+  }));
   sendList(res, data, { page, limit, total, totalPages });
 });
 
@@ -309,6 +324,7 @@ const createGate = asyncHandler(async (req, res) => {
   while (usedGateIds.has(`GATE-${company.companyCode}-${String(n).padStart(3, '0')}`)) n++;
   const gateId = `GATE-${company.companyCode}-${String(n).padStart(3, '0')}`;
   const gate = await Gate.create({ ...data, locationId: loc._id, companyId: req.companyId, gateId, status: 'inactive' });
+  await cache.del(`company:me:${req.companyId}`);
   await audit(req, 'gate.created', 'Gate', gate._id, { gateId, locationId: loc._id });
   res.status(201).json({ success: true, data: gate });
 });
@@ -440,9 +456,10 @@ const listUsers = asyncHandler(async (req, res) => {
   if (req.query.department) q.department = req.query.department;
   if (req.query.status) q.status = req.query.status;
   if (req.query.search) {
+    const escaped = escapeRegex(String(req.query.search).trim());
     q.$or = isGuardRole
-      ? [{ fullName: { $regex: req.query.search, $options: 'i' } }]
-      : [{ fullName: { $regex: req.query.search, $options: 'i' } }, { email: { $regex: req.query.search, $options: 'i' } }];
+      ? [{ fullName: { $regex: escaped, $options: 'i' } }]
+      : [{ fullName: { $regex: escaped, $options: 'i' } }, { email: { $regex: escaped, $options: 'i' } }];
   }
   const total = await User.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
@@ -496,7 +513,11 @@ const setUserStatus = asyncHandler(async (req, res) => {
   if (!user) throw new ApiError(404, 'User not found');
   if (user._id.toString() === req.user._id.toString() && status === 'suspended') throw new ApiError(400, 'You cannot suspend your own account');
   user.status = status;
-  if (status === 'suspended') user.refreshTokenHash = null;
+  if (status === 'suspended') {
+    user.refreshTokenHash = null;
+    user.refreshTokenFamily = null;
+    user.usedRefreshTokenHashes = [];
+  }
   await user.save();
   await audit(req, 'user.status', 'User', user._id, { status });
   res.json({ success: true, data: publicUser(user) });
@@ -576,21 +597,43 @@ const changePlan = asyncHandler(async (req, res) => {
 });
 
 const companyAuditLogs = asyncHandler(async (req, res) => {
-  const total = await AuditLog.countDocuments({ companyId: req.companyId });
+  const q = { companyId: req.companyId };
+  if (req.query.cursor !== undefined) {
+    const result = await cursorPaginateQuery(AuditLog, q, {
+      cursor: req.query.cursor,
+      limit: req.query.limit,
+      sortField: 'timestamp',
+      sortOrder: -1,
+      populate: [['userId', 'fullName email role']],
+    });
+    return sendList(res, result.items, result.meta);
+  }
+  const total = await AuditLog.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
-  const logs = await AuditLog.find({ companyId: req.companyId }).sort({ timestamp: -1 }).skip(skip).limit(limit).populate('userId', 'fullName email role').lean();
+  const logs = await AuditLog.find(q).sort({ timestamp: -1 }).skip(skip).limit(limit).populate('userId', 'fullName email role').lean();
   sendList(res, logs, { page, limit, total, totalPages });
 });
 
 const listNotifications = asyncHandler(async (req, res) => {
+  const { Notification } = require('../models/AuditNotification');
   const q = { companyId: req.companyId, channel: 'email' };
   if (req.query.deliveryStatus) {
     const status = z.enum(['sent', 'failed', 'logged', 'pending']).parse(req.query.deliveryStatus);
     q.deliveryStatus = status;
   }
-  const total = await require('../models/AuditNotification').Notification.countDocuments(q);
+  if (req.query.cursor !== undefined) {
+    const result = await cursorPaginateQuery(Notification, q, {
+      cursor: req.query.cursor,
+      limit: req.query.limit,
+      sortField: 'createdAt',
+      sortOrder: -1,
+      select: 'recipient notificationType subject referenceId deliveryStatus retryCount error sentAt lastRetryAt createdAt updatedAt',
+    });
+    return sendList(res, result.items, result.meta);
+  }
+  const total = await Notification.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
-  const items = await require('../models/AuditNotification').Notification.find(q)
+  const items = await Notification.find(q)
     .select('recipient notificationType subject referenceId deliveryStatus retryCount error sentAt lastRetryAt createdAt updatedAt')
     .sort({ createdAt: -1 }).skip(skip).limit(limit).lean();
   sendList(res, items, { page, limit, total, totalPages });

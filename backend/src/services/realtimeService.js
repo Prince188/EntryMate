@@ -3,9 +3,12 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { COMPANY_STAFF_ROLES } = require('../models/User');
 const Company = require('../models/Company');
-const { corsOriginCheck } = require('../config/cors');
+const { socketCorsOriginCheck } = require('../config/cors');
+const logger = require('../utils/logger');
 
 let io = null;
+let pubClient = null;
+let subClient = null;
 
 function strId(v) {
   if (!v) return '';
@@ -14,17 +17,38 @@ function strId(v) {
 }
 
 /**
- * Attach Socket.IO to an HTTP server with JWT authentication and strict
- * tenant/role/gate room isolation.
+ * Attach Socket.IO to an HTTP server with JWT authentication, strict origin allowlist,
+ * optional Redis pub/sub adapter for horizontal scaling, and tenant/role/gate room isolation.
  */
 function initRealtime(httpServer) {
   if (io) return io;
   io = new Server(httpServer, {
     cors: {
-      origin: corsOriginCheck,
+      origin: socketCorsOriginCheck,
       credentials: true,
     },
   });
+
+  if (process.env.REDIS_URL && process.env.NODE_ENV !== 'test') {
+    try {
+      const Redis = require('ioredis');
+      const { createAdapter } = require('@socket.io/redis-adapter');
+      pubClient = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 2, lazyConnect: true });
+      subClient = pubClient.duplicate();
+      Promise.all([pubClient.connect(), subClient.connect()])
+        .then(() => {
+          if (io) {
+            io.adapter(createAdapter(pubClient, subClient));
+            logger.info('realtime.redis_adapter_attached');
+          }
+        })
+        .catch((err) => {
+          logger.warn('realtime.redis_adapter_failed', { error: err.message });
+        });
+    } catch (e) {
+      logger.warn('realtime.redis_adapter_unavailable', { error: e.message });
+    }
+  }
 
   io.use(async (socket, next) => {
     try {
@@ -102,6 +126,14 @@ function closeRealtime() {
     io.close();
     io = null;
   }
+  if (pubClient) {
+    pubClient.quit().catch(() => {});
+    pubClient = null;
+  }
+  if (subClient) {
+    subClient.quit().catch(() => {});
+    subClient = null;
+  }
 }
 
 function emitToRooms(rooms, events, payload = {}) {
@@ -114,10 +146,6 @@ function emitToRooms(rooms, events, payload = {}) {
   eventList.forEach((ev) => target.emit(ev, data));
 }
 
-/**
- * Emit scoped visitor / approval / gate updates so each role only receives
- * events for records within their tenant and permission scope.
- */
 function emitScopedVisitorEvents({
   companyId,
   hostUserId,

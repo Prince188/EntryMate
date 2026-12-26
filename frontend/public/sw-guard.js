@@ -1,8 +1,9 @@
 /* EntryMate Guard service worker.
  * Scope: /guard (registered only from /guard pages).
- * Strategy: network-first for navigation/assets; NEVER intercept API or Socket.IO.
+ * Strategy: cache-first for immutable hashed Vite /assets/* & images;
+ * network-first for navigation/HTML; NEVER intercept API or Socket.IO.
  */
-const CACHE_NAME = 'entrymate-guard-v1';
+const CACHE_NAME = 'entrymate-guard-v2';
 const APP_SHELL = ['/guard', '/guard.html'];
 
 self.addEventListener('install', (event) => {
@@ -14,7 +15,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('entrymate-guard-') && k !== CACHE_NAME).map((k) => caches.delete(k))))
   );
   self.clients.claim();
 });
@@ -24,21 +25,36 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // Never intercept API or real-time traffic.
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/socket.io')) return;
 
-  // Only handle guard-scope navigations/assets.
+  const isImmutableAsset = url.pathname.startsWith('/assets/') || /\.(?:png|jpg|jpeg|svg|webp|ico|woff2?|ttf|webmanifest)$/i.test(url.pathname);
+  if (isImmutableAsset) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => undefined);
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
   const isGuardScope = url.pathname === '/guard' || url.pathname.startsWith('/guard/') || url.pathname === '/guard.html';
-  const isStaticAsset = /\.(?:js|css|png|jpg|jpeg|svg|webp|ico|woff2?|ttf|webmanifest)$/i.test(url.pathname);
-  if (!isGuardScope && !isStaticAsset) return;
-  // For static assets, only handle ones requested by guard pages (best-effort: allow same-origin assets).
-  // Network-first so the app stays up-to-date.
+  if (!isGuardScope) return;
+
   event.respondWith(
     fetch(req)
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => undefined);
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => undefined);
+        }
         return res;
       })
       .catch(async () => {

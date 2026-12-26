@@ -5,10 +5,12 @@ import { ScanLine, KeyRound, Search, UserCheck, Users, History, LogOut as LogOut
 import client, { apiErrorMessage } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useSocketEvent } from '../context/SocketContext';
-import { Badge, Button, Card, EmptyState, Field, Input, Modal, PhoneInput, Select, Spinner, StatCard, Textarea, Toast, isValidEmail, isValidIndianPhone, phoneDigits, useToast } from '../components/ui';
+import { Badge, Button, Card, EmptyState, Field, Input, Modal, PhoneInput, Select, Spinner, StatCard, TableSkeleton, Textarea, Toast, VirtualList, isValidEmail, isValidIndianPhone, phoneDigits, useToast } from '../components/ui';
 import AnimatedNumber from '../components/AnimatedNumber';
 import { guardDestinations } from '../components/guardDestinations';
 import { fmtDate, fmtDateTime, durationMins, formatIdProof, formatAccompanying, ID_PROOF_LABELS, COMPANY_STAFF_ROLES } from '../utils/format';
+import { useDebounce } from '../utils/useDebounce';
+import { enqueueOfflineAction, getOfflineCache, setOfflineCache } from '../utils/offlineDb';
 
 async function fetchAll(url, params = {}) {
   const { data } = await client.get(url, { params: { limit: 100, ...params } });
@@ -58,7 +60,7 @@ function GuardBadge({ visitor, hostName, gateName, locationName, checkInTime, re
       </div>
       <div className="mt-3 flex items-center gap-3">
         {visitor?.photograph ? (
-          <img src={visitor.photograph} alt="" className="h-20 w-20 shrink-0 rounded-lg border border-[#DCE5EE] object-cover" />
+          <img src={visitor.photograph} alt="" width={80} height={80} loading="lazy" decoding="async" className="h-20 w-20 shrink-0 rounded-lg border border-[#DCE5EE] object-cover" />
         ) : (
           <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-lg border border-[#DCE5EE] bg-[#F3F6F9] text-[20px] font-bold text-[#243B5A]">{initials}</span>
         )}
@@ -395,7 +397,7 @@ export function GuardVerifyPage() {
           <div className="p-5 space-y-4">
             <div className="flex items-center gap-4">
               {verified.visitor?.photograph
-                ? <img src={verified.visitor.photograph} alt="" className="h-14 w-14 rounded-md object-cover border border-[#DCE5EE]" />
+                ? <img src={verified.visitor.photograph} alt="" width={56} height={56} loading="lazy" decoding="async" className="h-14 w-14 rounded-md object-cover border border-[#DCE5EE]" />
                 : <span className="flex h-14 w-14 items-center justify-center rounded-md border border-[#DCE5EE] bg-[#F3F6F9] text-[#243B5A] text-[16px] font-semibold">{(verified.visitor?.fullName || '?').split(' ').map((w) => w[0]).slice(0, 2).join('')}</span>}
               <div className="min-w-0">
                 <p className="text-[18px] font-semibold text-[#243B5A] truncate">{verified.visitor?.fullName}</p>
@@ -477,11 +479,20 @@ export function GuardExpectedPage() {
   const { gates, gateId, setGateId } = useGuardGates();
   const [items, setItems] = useState(null);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 200);
   const [entryBusyId, setEntryBusyId] = useState('');
   const { toast, show } = useToast();
   const load = useCallback(async () => {
     if (!gateId) return;
-    try { setItems(await fetchAll('/gate/expected', { gateId })); } catch { setItems([]); }
+    const cacheKey = `guard:expected:${gateId}`;
+    try {
+      const list = await fetchAll('/gate/expected', { gateId });
+      setItems(list);
+      setOfflineCache(cacheKey, list);
+    } catch {
+      const cached = await getOfflineCache(cacheKey);
+      setItems(cached || []);
+    }
   }, [gateId]);
   useEffect(() => { load(); }, [load]);
   useSocketEvent(['gate:expected_updated', 'gate:checked_in', 'approval:decided', 'visitor:updated'], load);
@@ -497,24 +508,36 @@ export function GuardExpectedPage() {
       show(`${inv.visitorId?.fullName || 'Walk-in visitor'} checked in`);
       load();
     } catch (e) {
-      show(apiErrorMessage(e, 'Could not check in walk-in'), 'error');
+      if (!e?.response) {
+        await enqueueOfflineAction({
+          method: 'POST',
+          url: '/gate/check-in',
+          data: { invitationId: inv._id, gateId: inv.gateId?._id || inv.gateId || gateId, via: 'walk_in' },
+        });
+        show(`${inv.visitorId?.fullName || 'Walk-in visitor'} queued offline — will sync when online`);
+      } else {
+        show(apiErrorMessage(e, 'Could not check in walk-in'), 'error');
+      }
     } finally {
       setEntryBusyId('');
     }
   };
 
-  const visible = (items || []).filter((inv) => !search || `${inv.visitorId?.fullName} ${inv.referenceId}`.toLowerCase().includes(search.toLowerCase()));
+  const visible = (items || []).filter((inv) => !debouncedSearch || `${inv.visitorId?.fullName} ${inv.referenceId}`.toLowerCase().includes(debouncedSearch.toLowerCase()));
   return (
     <div className="space-y-4 max-w-3xl mx-auto">
       <div><h1 className="text-xl sm:text-2xl font-bold text-zinc-900">Expected Visitors &amp; Walk-ins Today</h1><p className="text-sm text-zinc-500">{fmtDate(new Date())} at your gate. Walk-ins can be admitted directly once approved.</p></div>
       <GateSelector gates={gates} gateId={gateId} onChange={setGateId} compact />
       <div className="relative"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" /><Input placeholder="Search name or reference…" value={search} onChange={(e) => setSearch(e.target.value)} className="!pl-10 !py-3" /></div>
       <Card>
-        {items === null ? <Spinner /> : visible.length === 0 ? (
+        {items === null ? <TableSkeleton rows={5} cols={3} /> : visible.length === 0 ? (
           <EmptyState icon={Eye} title="Nobody expected" message="Approved visitors and walk-ins for this gate will appear here." />
         ) : (
-          <div className="divide-y divide-zinc-200">
-            {visible.map((inv) => {
+          <VirtualList
+            items={visible}
+            itemHeight={84}
+            className="divide-y divide-zinc-200"
+            renderItem={(inv) => {
               const isWalkIn = inv.invitationSource === 'walk_in';
               return (
                 <div key={inv._id} className="flex flex-wrap items-center gap-3 p-4">
@@ -544,8 +567,8 @@ export function GuardExpectedPage() {
                   )}
                 </div>
               );
-            })}
-          </div>
+            }}
+          />
         )}
       </Card>
       <Toast toast={toast} />
@@ -638,14 +661,27 @@ export function GuardInsidePage() {
   const { gates, gateId, setGateId, user } = useGuardGates();
   const [items, setItems] = useState(null);
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebounce(search, 200);
   const [confirmOut, setConfirmOut] = useState(null);
   const [badgeTarget, setBadgeTarget] = useState(null);
   const [clearing, setClearing] = useState(false);
   const [busy, setBusy] = useState(false);
   const { toast, show } = useToast();
   const load = useCallback(async () => {
-    try { setItems(await fetchAll('/gate/current-visitors', gateId ? { gateId } : {})); }
-    catch (e) { show(apiErrorMessage(e, 'Could not load inside list'), 'error'); setItems([]); }
+    const cacheKey = `guard:inside:${gateId || 'all'}`;
+    try {
+      const list = await fetchAll('/gate/current-visitors', gateId ? { gateId } : {});
+      setItems(list);
+      setOfflineCache(cacheKey, list);
+    } catch (e) {
+      const cached = await getOfflineCache(cacheKey);
+      if (cached) {
+        setItems(cached);
+      } else {
+        show(apiErrorMessage(e, 'Could not load inside list'), 'error');
+        setItems([]);
+      }
+    }
   }, [gateId, show]);
   useEffect(() => { load(); }, [load]);
   useSocketEvent(['gate:checked_in', 'gate:checked_out', 'visitor:updated'], load);
@@ -655,8 +691,20 @@ export function GuardInsidePage() {
     try {
       await client.post('/gate/check-out', { invitationId: log.visitorInvitationId, gateId });
       show(`${log.visitorId?.fullName} checked out`); setConfirmOut(null); load();
-    } catch (e) { show(apiErrorMessage(e, 'Check-out failed'), 'error'); }
-    finally { setBusy(false); }
+    } catch (e) {
+      if (!e?.response) {
+        await enqueueOfflineAction({
+          method: 'POST',
+          url: '/gate/check-out',
+          data: { invitationId: log.visitorInvitationId, gateId },
+        });
+        setItems((prev) => (prev || []).filter((x) => x._id !== log._id));
+        setConfirmOut(null);
+        show(`${log.visitorId?.fullName} queued for check-out (offline)`);
+      } else {
+        show(apiErrorMessage(e, 'Check-out failed'), 'error');
+      }
+    } finally { setBusy(false); }
   };
   const clearStale = async () => {
     setClearing(true);
@@ -669,7 +717,7 @@ export function GuardInsidePage() {
   };
   const canClearStale = ['company_admin', 'super_admin', 'security_supervisor'].includes(user?.role);
   const previousDayCount = (items || []).filter((l) => isPreviousDay(l.checkInTime)).length;
-  const visible = (items || []).filter((l) => !search || `${l.visitorId?.fullName} ${l.invitation?.referenceId || ''}`.toLowerCase().includes(search.toLowerCase()));
+  const visible = (items || []).filter((l) => !debouncedSearch || `${l.visitorId?.fullName} ${l.invitation?.referenceId || ''}`.toLowerCase().includes(debouncedSearch.toLowerCase()));
 
   return (
     <div className="space-y-4 max-w-3xl mx-auto">
@@ -685,11 +733,14 @@ export function GuardInsidePage() {
       <ScanCheckoutCard gateId={gateId} onDone={() => load()} show={show} />
       <div className="relative"><Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" /><Input placeholder="Search inside visitors…" value={search} onChange={(e) => setSearch(e.target.value)} className="!pl-10 !py-3" /></div>
       <Card>
-        {items === null ? <Spinner /> : visible.length === 0 ? (
+        {items === null ? <TableSkeleton rows={5} cols={3} /> : visible.length === 0 ? (
           <EmptyState icon={Users} title="Nobody is inside" message="Checked-in visitors will appear here until they’re checked out." />
         ) : (
-          <div className="divide-y divide-zinc-200">
-            {visible.map((log) => {
+          <VirtualList
+            items={visible}
+            itemHeight={88}
+            className="divide-y divide-zinc-200"
+            renderItem={(log) => {
               const previousDay = isPreviousDay(log.checkInTime);
               return (
                 <div key={log._id} className="p-4 flex flex-col sm:flex-row sm:items-center gap-3">
@@ -719,8 +770,8 @@ export function GuardInsidePage() {
                   </div>
                 </div>
               );
-            })}
-          </div>
+            }}
+          />
         )}
       </Card>
       <Modal open={!!badgeTarget} onClose={() => setBadgeTarget(null)} title="Visitor Badge">

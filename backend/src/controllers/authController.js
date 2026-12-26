@@ -5,6 +5,7 @@ const Company = require('../models/Company');
 const User = require('../models/User');
 const { ApiError, asyncHandler, signAccess, signRefresh, sha256, audit } = require('../utils/helpers');
 const { sendEmail } = require('../services/notificationService');
+const logger = require('../utils/logger');
 
 function publicUser(user) {
   return {
@@ -26,8 +27,17 @@ function refreshCookieOptions() {
   };
 }
 
-async function issueTokens(res, user) {
-  const refresh = signRefresh(user);
+async function issueTokens(res, user, { previousTokenHash = null, familyId = null } = {}) {
+  const fid = familyId || user.refreshTokenFamily || crypto.randomUUID();
+  const refresh = signRefresh(user, fid);
+  if (previousTokenHash) {
+    const used = Array.isArray(user.usedRefreshTokenHashes) ? [...user.usedRefreshTokenHashes] : [];
+    used.push(previousTokenHash);
+    user.usedRefreshTokenHashes = used.slice(-20);
+  } else {
+    user.usedRefreshTokenHashes = [];
+  }
+  user.refreshTokenFamily = fid;
   user.refreshTokenHash = sha256(refresh);
   user.lastLoginAt = new Date();
   await user.save();
@@ -36,6 +46,13 @@ async function issueTokens(res, user) {
     maxAge: 7 * 24 * 3600 * 1000,
   });
   return signAccess(user);
+}
+
+async function revokeAllRefreshTokens(user) {
+  user.refreshTokenHash = null;
+  user.refreshTokenFamily = null;
+  user.usedRefreshTokenHashes = [];
+  await user.save();
 }
 
 // POST /auth/register-company — disabled; only Super Admin can create companies
@@ -53,12 +70,16 @@ const login = asyncHandler(async (req, res) => {
   if (user.status === 'invited') throw new ApiError(403, 'Your account is not activated yet. Please use the activation link sent to your email.', 'ACCOUNT_NOT_ACTIVATED');
   const ok = await user.comparePassword(password);
   if (!ok) throw new ApiError(401, 'Invalid email or password', 'INVALID_CREDENTIALS');
+  // Transparently upgrade legacy bcrypt hashes to Argon2id
+  if (user.needsPasswordRehash()) {
+    user.passwordHash = await User.hashPassword(password);
+  }
   let company = null;
   if (user.companyId) {
     company = await Company.findById(user.companyId);
     if (!company || company.status === 'suspended') throw new ApiError(403, 'This company account is suspended.', 'COMPANY_SUSPENDED');
   }
-  const accessToken = await issueTokens(res, user);
+  const accessToken = await issueTokens(res, user, { familyId: crypto.randomUUID() });
   await audit(req, 'auth.login', 'User', user._id, { role: user.role }, { companyId: user.companyId || null });
   res.json({ success: true, data: { accessToken, user: publicUser(user), company } });
 });
@@ -70,14 +91,35 @@ const refresh = asyncHandler(async (req, res) => {
   try { payload = jwt.verify(token, process.env.JWT_REFRESH_SECRET); }
   catch { throw new ApiError(401, 'Invalid refresh token', 'UNAUTHORIZED'); }
   const user = await User.findById(payload.sub);
-  if (!user || user.status !== 'active' || user.refreshTokenHash !== sha256(token)) {
+  if (!user || user.status !== 'active') {
     throw new ApiError(401, 'Session expired. Please log in again.', 'UNAUTHORIZED');
   }
+
+  const presentedHash = sha256(token);
+
+  // Refresh token reuse detection: if an already-rotated token is replayed,
+  // revoke the entire token family immediately to neutralize stolen tokens.
+  if (Array.isArray(user.usedRefreshTokenHashes) && user.usedRefreshTokenHashes.includes(presentedHash)) {
+    await revokeAllRefreshTokens(user);
+    res.clearCookie('refreshToken', refreshCookieOptions());
+    logger.warn('security.refresh_token_reuse_detected', { userId: String(user._id), companyId: user.companyId ? String(user.companyId) : null });
+    await audit(req, 'auth.refresh_reuse_detected', 'User', user._id, { reason: 'Refresh token replay detected; session family revoked' }, { companyId: user.companyId || null });
+    throw new ApiError(401, 'Refresh token reuse detected. All sessions have been revoked for security.', 'REFRESH_TOKEN_REUSED');
+  }
+
+  if (!user.refreshTokenHash || user.refreshTokenHash !== presentedHash || (payload.fid && user.refreshTokenFamily && payload.fid !== user.refreshTokenFamily)) {
+    throw new ApiError(401, 'Session expired. Please log in again.', 'UNAUTHORIZED');
+  }
+
   if (user.companyId) {
     const company = await Company.findById(user.companyId).select('status').lean();
     if (!company || company.status === 'suspended') throw new ApiError(403, 'This company account is suspended.', 'COMPANY_SUSPENDED');
   }
-  const accessToken = await issueTokens(res, user);
+
+  const accessToken = await issueTokens(res, user, {
+    previousTokenHash: presentedHash,
+    familyId: user.refreshTokenFamily || payload.fid,
+  });
   res.json({ success: true, data: { accessToken, user: publicUser(user) } });
 });
 
@@ -86,7 +128,11 @@ const logout = asyncHandler(async (req, res) => {
   if (token) {
     try {
       const payload = jwt.verify(token, process.env.JWT_REFRESH_SECRET);
-      await User.findByIdAndUpdate(payload.sub, { refreshTokenHash: null });
+      await User.findByIdAndUpdate(payload.sub, {
+        refreshTokenHash: null,
+        refreshTokenFamily: null,
+        usedRefreshTokenHashes: [],
+      });
     } catch {}
   }
   res.clearCookie('refreshToken', refreshCookieOptions());
@@ -137,6 +183,8 @@ const resetPassword = asyncHandler(async (req, res) => {
   user.emailVerified = true;
   if (user.status === 'invited') user.status = 'active';
   user.refreshTokenHash = null;
+  user.refreshTokenFamily = null;
+  user.usedRefreshTokenHashes = [];
   await user.save();
   await audit(req, isActValid ? 'auth.account_activated' : 'auth.password_reset', 'User', user._id, {}, { companyId: user.companyId || null, branchId: user.branchId || null });
   res.json({ success: true, message: isActValid ? 'Account activated. Please log in.' : 'Password updated. Please log in.' });
@@ -182,6 +230,8 @@ const activateAccount = asyncHandler(async (req, res) => {
   user.status = 'active';
   user.emailVerified = true;
   user.refreshTokenHash = null;
+  user.refreshTokenFamily = null;
+  user.usedRefreshTokenHashes = [];
   await user.save();
   await audit(req, 'auth.account_activated', 'User', user._id, { role: user.role }, { companyId: user.companyId || null });
   res.json({ success: true, message: 'Account activated successfully. You can now log in.' });

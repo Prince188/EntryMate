@@ -1,0 +1,40 @@
+name: Automated Database Backup
+
+on:
+  schedule:
+    - cron: '0 2 * * *' # Daily at 02:00 UTC (07:30 IST)
+  workflow_dispatch:
+
+jobs:
+  backup:
+    if: vars.ENABLE_AUTOMATED_BACKUP == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci
+
+      - name: Run MongoDB backup
+        working-directory: backend
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          BACKUP_RETENTION_DAYS: '14'
+        run: npm run backup
+
+      - name: Upload compressed backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: entrymate-db-backup-${{ github.run_id }}
+          path: backend/backups/*.gz
+          retention-days: 14

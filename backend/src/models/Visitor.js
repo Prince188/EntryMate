@@ -17,6 +17,7 @@ const visitorSchema = new mongoose.Schema(
 );
 visitorSchema.index({ companyId: 1, phone: 1 });
 visitorSchema.index({ companyId: 1, email: 1 });
+visitorSchema.index({ fullName: 'text', email: 'text', phone: 'text', organization: 'text' });
 
 const INVITATION_STATUSES = ['draft', 'pending_approval', 'approved', 'rejected', 'cancelled', 'expired', 'checked_in', 'checked_out'];
 const INVITATION_SOURCES = ['manual', 'employee_invite', 'self_registration', 'walk_in'];
@@ -63,6 +64,7 @@ invitationSchema.index({ companyId: 1, referenceId: 1 }, { unique: true });
 invitationSchema.index({ hostUserId: 1, approvalStatus: 1 });
 invitationSchema.index({ locationId: 1, visitDate: 1 });
 invitationSchema.index({ companyId: 1, branchId: 1, visitDate: -1 });
+invitationSchema.index({ referenceId: 'text', purpose: 'text', department: 'text' });
 invitationSchema.pre('save', function (next) {
   if (this.locationId && !this.branchId) this.branchId = this.locationId;
   if (this.branchId && !this.locationId) this.locationId = this.branchId;

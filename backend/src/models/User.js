@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const argon2 = require('argon2');
 
 const HR_MANAGER_ROLES = ['hr_manager', 'hr', 'manager'];
 const COMPANY_STAFF_ROLES = ['company_admin', ...HR_MANAGER_ROLES, 'employee'];
@@ -14,6 +15,8 @@ const userSchema = new mongoose.Schema(
     phone: { type: String, default: '' },
     passwordHash: { type: String, default: null },
     refreshTokenHash: { type: String, default: null },
+    refreshTokenFamily: { type: String, default: null },
+    usedRefreshTokenHashes: { type: [String], default: [] },
     role: { type: String, enum: ROLES, required: true },
     employeeId: { type: String, default: '' },
     department: { type: String, default: '' },
@@ -35,13 +38,31 @@ const userSchema = new mongoose.Schema(
 userSchema.index({ companyId: 1, email: 1 }, { unique: true });
 userSchema.index({ companyId: 1, role: 1 });
 userSchema.index({ assignedGates: 1 });
+userSchema.index({ fullName: 'text', email: 'text', employeeId: 'text', department: 'text' });
 
-userSchema.methods.comparePassword = function (candidate) {
-  if (!this.passwordHash) return Promise.resolve(false);
+userSchema.methods.comparePassword = async function (candidate) {
+  if (!this.passwordHash) return false;
+  if (this.passwordHash.startsWith('$argon2')) {
+    try {
+      return await argon2.verify(this.passwordHash, candidate);
+    } catch {
+      return false;
+    }
+  }
   return bcrypt.compare(candidate, this.passwordHash);
 };
+
+userSchema.methods.needsPasswordRehash = function () {
+  return Boolean(this.passwordHash && !this.passwordHash.startsWith('$argon2'));
+};
+
 userSchema.statics.hashPassword = function (plain) {
-  return bcrypt.hash(plain, 10);
+  return argon2.hash(plain, {
+    type: argon2.argon2id,
+    memoryCost: 19456, // 19 MiB (OWASP recommended minimum for Argon2id)
+    timeCost: 2,
+    parallelism: 1,
+  });
 };
 
 module.exports = mongoose.model('User', userSchema);

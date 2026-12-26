@@ -269,6 +269,107 @@ export function Spinner({ label = 'Loading…' }) {
   );
 }
 
+/** Fixed-geometry skeleton primitives to prevent layout shift (CLS) while loading. */
+export function Skeleton({ className = 'h-4 w-full' }) {
+  return <div aria-hidden="true" className={`animate-pulse rounded bg-[#E7EDF3] ${className}`} />;
+}
+
+export function StatCardSkeleton() {
+  return (
+    <Card className="p-4 sm:p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 space-y-2.5">
+          <Skeleton className="h-3 w-24" />
+          <Skeleton className="h-7 w-16" />
+          <Skeleton className="h-3 w-28" />
+        </div>
+        <Skeleton className="h-9 w-9 shrink-0 rounded-md" />
+      </div>
+    </Card>
+  );
+}
+
+export function TableSkeleton({ rows = 5, cols = 5 }) {
+  return (
+    <div className="divide-y divide-[#DCE5EE]" aria-busy="true" aria-label="Loading rows">
+      {Array.from({ length: rows }).map((_, r) => (
+        <div key={r} className="flex items-center gap-4 px-4 py-3.5">
+          {Array.from({ length: cols }).map((__, c) => (
+            <Skeleton key={c} className={`h-4 ${c === 0 ? 'w-32' : 'flex-1'}`} />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function PageSkeleton() {
+  return (
+    <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6" aria-busy="true">
+      <div className="space-y-2 border-b border-[#DCE5EE] pb-5">
+        <Skeleton className="h-7 w-56" />
+        <Skeleton className="h-4 w-80 max-w-full" />
+      </div>
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCardSkeleton />
+        <StatCardSkeleton />
+        <StatCardSkeleton />
+        <StatCardSkeleton />
+      </div>
+      <Card>
+        <TableSkeleton rows={6} cols={5} />
+      </Card>
+    </div>
+  );
+}
+
+/** Lazy-loaded image with explicit dimensions/decoding to eliminate CLS. */
+export function LazyImage({ src, alt = '', width, height, className = '', ...props }) {
+  return (
+    <img
+      src={src}
+      alt={alt}
+      width={width}
+      height={height}
+      loading="lazy"
+      decoding="async"
+      className={className}
+      {...props}
+    />
+  );
+}
+
+/** Lightweight windowing list for long feeds so only visible rows mount in the DOM. */
+export function VirtualList({ items = [], itemHeight = 76, height = 520, overscan = 4, renderItem, className = '' }) {
+  const [scrollTop, setScrollTop] = React.useState(0);
+  if (!items.length) return null;
+  if (items.length <= 35) {
+    return (
+      <div className={className}>
+        {items.map((item, idx) => renderItem(item, idx))}
+      </div>
+    );
+  }
+  const totalHeight = items.length * itemHeight;
+  const startIndex = Math.max(0, Math.floor(scrollTop / itemHeight) - overscan);
+  const visibleCount = Math.ceil(height / itemHeight) + overscan * 2;
+  const endIndex = Math.min(items.length, startIndex + visibleCount);
+  const slice = items.slice(startIndex, endIndex);
+  return (
+    <div
+      className={`overflow-y-auto ${className}`}
+      style={{ maxHeight: height }}
+      onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+    >
+      <div style={{ height: totalHeight, position: 'relative' }}>
+        <div style={{ transform: `translateY(${startIndex * itemHeight}px)` }}>
+          {slice.map((item, idx) => renderItem(item, startIndex + idx))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function Toast({ toast }) {
   if (!toast) return null;
   return (

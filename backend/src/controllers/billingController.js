@@ -2,7 +2,7 @@ const { z } = require('zod');
 const { randomBytes } = require('crypto');
 const Company = require('../models/Company');
 const { SubscriptionPlan, Subscription, Invoice } = require('../models/Subscription');
-const { ApiError, asyncHandler, audit } = require('../utils/helpers');
+const { ApiError, asyncHandler, audit, runInTransaction } = require('../utils/helpers');
 const cashfreeService = require('../services/cashfreeService');
 const { quotePlanChange, nextInvoiceNumber, finalizePaidOrder } = require('../services/billingService');
 const { applyPlan } = require('../services/subscriptionService');
@@ -72,35 +72,40 @@ const createCheckoutOrder = asyncHandler(async (req, res) => {
   // Remaining plan credit covers the full target plan price — no Cashfree order needed.
   if (quote.totalAmount <= 0) {
     const invoiceNumber = await nextInvoiceNumber();
-    const sub = await applyPlan(req.companyId, plan, {
-      billingCycle,
-      months: billingCycle === 'annual' ? 12 : 1,
-      paymentStatus: 'paid',
-      subscriptionStatus: 'active',
-      amount: quote.totalAmount,
-      carryForward: action === 'renew',
-    });
-    const invoice = await Invoice.create({
-      companyId: req.companyId,
-      subscriptionId: sub._id,
-      amount: 0,
-      status: 'paid',
-      paymentGateway: 'credit',
-      invoiceNumber,
-      planId: plan._id,
-      planName: plan.planName,
-      billingCycle,
-      action,
-      currency: 'INR',
-      planPrice: quote.planPrice,
-      creditApplied: quote.creditApplied,
-      creditNote: quote.creditNote,
-      subtotal: 0,
-      gstRate: quote.gstRate,
-      gstAmount: 0,
-      totalAmount: 0,
-      paidAt: new Date(),
-      companySnapshot,
+    const { sub, invoice } = await runInTransaction(async (session) => {
+      const sOpts = session ? { session } : {};
+      const appliedSub = await applyPlan(req.companyId, plan, {
+        billingCycle,
+        months: billingCycle === 'annual' ? 12 : 1,
+        paymentStatus: 'paid',
+        subscriptionStatus: 'active',
+        amount: quote.totalAmount,
+        carryForward: action === 'renew',
+        session,
+      });
+      const [createdInvoice] = await Invoice.create([{
+        companyId: req.companyId,
+        subscriptionId: appliedSub._id,
+        amount: 0,
+        status: 'paid',
+        paymentGateway: 'credit',
+        invoiceNumber,
+        planId: plan._id,
+        planName: plan.planName,
+        billingCycle,
+        action,
+        currency: 'INR',
+        planPrice: quote.planPrice,
+        creditApplied: quote.creditApplied,
+        creditNote: quote.creditNote,
+        subtotal: 0,
+        gstRate: quote.gstRate,
+        gstAmount: 0,
+        totalAmount: 0,
+        paidAt: new Date(),
+        companySnapshot,
+      }], sOpts);
+      return { sub: appliedSub, invoice: createdInvoice };
     });
     await audit(req, 'billing.credit_plan_activated', 'Invoice', invoice._id, {
       invoiceNumber,

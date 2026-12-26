@@ -31,6 +31,10 @@ jobs:
         working-directory: backend
         run: npm run test:e2e
 
+      - name: Run backend integration tests
+        working-directory: backend
+        run: npm run test:integration
+
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
@@ -38,3 +42,38 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright browser E2E tests
+        working-directory: frontend
+        run: npm run test:e2e
+
+  verify-deploy-and-rollback:
+    needs: build-and-test
+    if: github.ref == 'refs/heads/main' && vars.PROD_HEALTH_URL != ''
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verify production health & readiness (with auto-rollback on failure)
+        env:
+          PROD_HEALTH_URL: ${{ vars.PROD_HEALTH_URL }}
+          PROD_READY_URL: ${{ vars.PROD_READY_URL }}
+          ROLLBACK_DEPLOY_HOOK: ${{ secrets.ROLLBACK_DEPLOY_HOOK }}
+        run: |
+          set -e
+          for i in 1 2 3 4 5; do
+            if curl -fsS --max-time 10 "$PROD_HEALTH_URL" >/dev/null && \
+               { [ -z "$PROD_READY_URL" ] || curl -fsS --max-time 10 "$PROD_READY_URL" >/dev/null; }; then
+              echo "Production health & readiness verified."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Health check failed after deploy — triggering automatic rollback!"
+          if [ -n "$ROLLBACK_DEPLOY_HOOK" ]; then
+            curl -fsS -X POST "$ROLLBACK_DEPLOY_HOOK"
+          fi
+          exit 1

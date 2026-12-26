@@ -1,11 +1,33 @@
 const crypto = require('crypto');
 const { ApiError } = require('../utils/helpers');
+const { CircuitBreaker } = require('../utils/circuitBreaker');
+const { registerCircuitBreaker } = require('./metricsService');
+const { triggerAlert } = require('./alertService');
 
 /**
  * Cashfree Payment Gateway v3 REST wrapper (API version 2023-08-01).
- * All network calls are encapsulated here so controllers/tests can mock them.
+ * Protected with AbortSignal timeouts and a CircuitBreaker with automated alerts.
  */
 const API_VERSION = '2023-08-01';
+
+const cashfreeBreaker = new CircuitBreaker('cashfree', {
+  failureThreshold: 5,
+  resetTimeoutMs: 30000,
+  callTimeoutMs: Number(process.env.CASHFREE_TIMEOUT_MS || 10000),
+  onStateChange: ({ breaker, to, reason }) => {
+    if (to === 'OPEN') {
+      triggerAlert({
+        type: 'circuit_open',
+        severity: 'critical',
+        title: `Circuit breaker opened: ${breaker}`,
+        message: `Cashfree payment gateway calls are failing (${reason})`,
+        details: { breaker, reason },
+        dedupeKey: `circuit:${breaker}`,
+      }).catch(() => {});
+    }
+  },
+});
+registerCircuitBreaker(cashfreeBreaker);
 
 function isCashfreeConfigured() {
   return Boolean(process.env.CASHFREE_APP_ID && process.env.CASHFREE_SECRET_KEY);
@@ -34,23 +56,39 @@ async function cashfreeRequest(path, options = {}) {
   if (!isCashfreeConfigured()) {
     throw new ApiError(503, 'Cashfree payment gateway is not configured', 'CASHFREE_NOT_CONFIGURED');
   }
-  let res;
+  const timeoutMs = Number(process.env.CASHFREE_TIMEOUT_MS || 10000);
   try {
-    res = await fetch(`${getBaseUrl()}${path}`, {
-      ...options,
-      headers: { ...requestHeaders(), ...(options.headers || {}) },
+    return await cashfreeBreaker.exec(async () => {
+      const res = await fetch(`${getBaseUrl()}${path}`, {
+        ...options,
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { ...requestHeaders(), ...(options.headers || {}) },
+      });
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
+      if (!res.ok) {
+        const message = data?.message || data?.error_description || `Cashfree request failed (${res.status})`;
+        const err = new ApiError(res.status >= 500 ? 502 : 400, message, 'CASHFREE_ERROR');
+        err.upstreamStatus = res.status;
+        throw err;
+      }
+      return data;
+    }, {
+      timeoutMs,
+      // Do not trip circuit breaker on 4xx client/validation responses
+      isFailure: (err) => !(err instanceof ApiError && err.upstreamStatus && err.upstreamStatus < 500),
     });
-  } catch (e) {
-    throw new ApiError(502, `Cashfree request failed: ${e.message}`, 'CASHFREE_ERROR');
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if (err?.code === 'CIRCUIT_OPEN') {
+      throw new ApiError(503, 'Payment gateway is temporarily unavailable. Please retry in a moment.', 'CASHFREE_UNAVAILABLE');
+    }
+    if (err?.code === 'UPSTREAM_TIMEOUT' || err?.name === 'TimeoutError') {
+      throw new ApiError(504, 'Payment gateway request timed out. Please retry.', 'CASHFREE_TIMEOUT');
+    }
+    throw new ApiError(502, `Cashfree request failed: ${err.message}`, 'CASHFREE_ERROR');
   }
-  const text = await res.text();
-  let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
-  if (!res.ok) {
-    const message = data?.message || data?.error_description || `Cashfree request failed (${res.status})`;
-    throw new ApiError(502, message, 'CASHFREE_ERROR');
-  }
-  return data;
 }
 
 async function createOrder({ orderId, orderAmount, customerDetails, orderMeta, orderNote }) {
@@ -111,4 +149,5 @@ module.exports = {
   createOrder,
   fetchOrderStatus,
   verifyWebhookSignature,
+  cashfreeBreaker,
 };

@@ -30,4 +30,5 @@ const companySchema = new mongoose.Schema(
   { timestamps: true }
 );
 companySchema.index({ status: 1 });
+companySchema.index({ companyName: 'text', companyCode: 'text', email: 'text', city: 'text' });
 module.exports = mongoose.model('Company', companySchema);

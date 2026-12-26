@@ -15,6 +15,6 @@ const logos = {
 
 export default function BrandLogo({ surface = 'light', format = 'wordmark', className = '' }) {
   return <Link to="/" className={`brand-logo brand-logo--${format} ${className}`} aria-label="EntryMate home">
-    <img src={logos[surface][format]} alt="" />
+    <img src={logos[surface][format]} alt="" width={format === 'mark' ? 28 : 132} height={28} decoding="async" />
   </Link>;
 }

@@ -5,7 +5,12 @@ const { SubscriptionPlan, Subscription, Invoice, SubscriptionPeriod } = require(
 const { Location, Gate } = require('../models/LocationGate');
 const { Visitor, VisitorInvitation, VisitorLog } = require('../models/Visitor');
 const { AuditLog } = require('../models/AuditNotification');
-const { ApiError, asyncHandler, audit, paginate, sendList, runInTransaction, randomToken, sha256, startOfDay, endOfDay, optionalPhoneSchema, updatePhoneSchema, optionalPostalCodeSchema, updatePostalCodeSchema } = require('../utils/helpers');
+const { ApiError, asyncHandler, audit, paginate, cursorPaginateQuery, sendList, runInTransaction, randomToken, sha256, escapeRegex, startOfDay, endOfDay, optionalPhoneSchema, updatePhoneSchema, optionalPostalCodeSchema, updatePostalCodeSchema } = require('../utils/helpers');
+const cache = require('../services/cacheService');
+const { getMetricsSnapshot } = require('../services/metricsService');
+const { getQueueStats, replayDeadLetterJob } = require('../services/queueService');
+const { getRecentAlerts } = require('../services/alertService');
+const DeadLetterJob = require('../models/DeadLetterJob');
 const { applyPlan } = require('../services/subscriptionService');
 const { nextInvoiceNumber, calculateInvoiceAmounts } = require('../services/billingService');
 const { platformOverview } = require('../services/platformOverviewService');
@@ -42,16 +47,55 @@ const dashboard = asyncHandler(async (req, res) => {
 const listCompanies = asyncHandler(async (req, res) => {
   const q = {};
   if (req.query.status) q.status = req.query.status;
-  if (req.query.search) q.companyName = { $regex: req.query.search, $options: 'i' };
+  if (req.query.search) {
+    const escaped = escapeRegex(req.query.search.trim());
+    q.$or = [
+      { companyName: { $regex: escaped, $options: 'i' } },
+      { companyCode: { $regex: escaped, $options: 'i' } },
+      { email: { $regex: escaped, $options: 'i' } },
+    ];
+  }
+  if (req.query.cursor !== undefined) {
+    const { items: companies, meta } = await cursorPaginateQuery(Company, q, {
+      cursor: req.query.cursor,
+      limit: req.query.limit,
+      sortField: 'createdAt',
+      sortOrder: -1,
+    });
+    const companyIds = companies.map((c) => c._id);
+    const [subs, locAgg] = companyIds.length ? await Promise.all([
+      Subscription.find({ companyId: { $in: companyIds } }).populate('planId').lean(),
+      Location.aggregate([
+        { $match: { companyId: { $in: companyIds }, activationStatus: 'active' } },
+        { $group: { _id: '$companyId', count: { $sum: 1 } } },
+      ]),
+    ]) : [[], []];
+    const subByCompany = new Map(subs.map((s) => [String(s.companyId), s]));
+    const locCountByCompany = new Map(locAgg.map((l) => [String(l._id), l.count]));
+    const data = companies.map((c) => ({
+      ...c,
+      subscription: subByCompany.get(String(c._id)) || null,
+      activeLocations: locCountByCompany.get(String(c._id)) || 0,
+    }));
+    return sendList(res, data, meta);
+  }
   const total = await Company.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
   const companies = await Company.find(q).sort({ createdAt: -1 }).skip(skip).limit(limit).lean();
-  const data = await Promise.all(companies.map(async (c) => {
-    const [sub, locs] = await Promise.all([
-      Subscription.findOne({ companyId: c._id }).populate('planId').lean(),
-      Location.countDocuments({ companyId: c._id, activationStatus: 'active' }),
-    ]);
-    return { ...c, subscription: sub, activeLocations: locs };
+  const companyIds = companies.map((c) => c._id);
+  const [subs, locAgg] = companyIds.length ? await Promise.all([
+    Subscription.find({ companyId: { $in: companyIds } }).populate('planId').lean(),
+    Location.aggregate([
+      { $match: { companyId: { $in: companyIds }, activationStatus: 'active' } },
+      { $group: { _id: '$companyId', count: { $sum: 1 } } },
+    ]),
+  ]) : [[], []];
+  const subByCompany = new Map(subs.map((s) => [String(s.companyId), s]));
+  const locCountByCompany = new Map(locAgg.map((l) => [String(l._id), l.count]));
+  const data = companies.map((c) => ({
+    ...c,
+    subscription: subByCompany.get(String(c._id)) || null,
+    activeLocations: locCountByCompany.get(String(c._id)) || 0,
   }));
   sendList(res, data, { page, limit, total, totalPages });
 });
@@ -293,6 +337,7 @@ const createPlan = asyncHandler(async (req, res) => {
   const data = planSchema.parse(req.body);
   const slug = data.planName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const plan = await SubscriptionPlan.create({ ...data, slug, staffLimit: data.staffLimit ?? 10, guardLimit: data.guardLimit ?? 5, annualPrice: data.annualPrice ?? data.monthlyPrice * 10 });
+  await cache.del('public:plans');
   await audit(req, 'admin.plan_created', 'SubscriptionPlan', plan._id);
   res.status(201).json({ success: true, data: plan });
 });
@@ -300,6 +345,7 @@ const updatePlan = asyncHandler(async (req, res) => {
   const data = planSchema.partial().parse(req.body);
   const plan = await SubscriptionPlan.findByIdAndUpdate(req.params.id, data, { new: true, runValidators: true });
   if (!plan) throw new ApiError(404, 'Plan not found');
+  await cache.del('public:plans');
   await audit(req, 'admin.plan_updated', 'SubscriptionPlan', plan._id, data);
   res.json({ success: true, data: plan });
 });
@@ -548,21 +594,75 @@ const setLocationActivation = asyncHandler(async (req, res) => {
 });
 
 const transactions = asyncHandler(async (req, res) => {
-  const invoices = await Invoice.find().sort({ createdAt: -1 }).limit(100)
-    .populate('companyId', 'companyName companyCode').populate('subscriptionId').lean();
-  const collected = invoices.filter((i) => i.status === 'paid').reduce((s, i) => s + (i.amount || 0), 0);
-  res.json({ success: true, data: { invoices, collected } });
+  const total = await Invoice.countDocuments();
+  const { page, limit, skip, totalPages } = paginate(req, Math.max(total, 1));
+  const [invoices, collectedAgg] = await Promise.all([
+    Invoice.find().sort({ createdAt: -1 }).skip(skip).limit(req.query.limit ? limit : 100)
+      .populate('companyId', 'companyName companyCode').populate('subscriptionId').lean(),
+    Invoice.aggregate([{ $match: { status: 'paid' } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
+  ]);
+  const collected = collectedAgg[0]?.total || 0;
+  res.json({ success: true, data: { invoices, collected }, meta: { page, limit: req.query.limit ? limit : 100, total, totalPages } });
 });
 
 const auditLogs = asyncHandler(async (req, res) => {
   const q = {};
   if (req.query.companyId) q.companyId = req.query.companyId;
+  if (req.query.cursor !== undefined) {
+    const result = await cursorPaginateQuery(AuditLog, q, {
+      cursor: req.query.cursor,
+      limit: req.query.limit,
+      sortField: 'timestamp',
+      sortOrder: -1,
+      populate: [
+        ['userId', 'fullName email role'],
+        ['companyId', 'companyName companyCode'],
+      ],
+    });
+    return sendList(res, result.items, result.meta);
+  }
   const total = await AuditLog.countDocuments(q);
   const { page, limit, skip, totalPages } = paginate(req, total);
   const logs = await AuditLog.find(q).sort({ timestamp: -1 }).skip(skip).limit(limit)
     .populate('userId', 'fullName email role')
     .populate('companyId', 'companyName companyCode').lean();
   sendList(res, logs, { page, limit, total, totalPages });
+});
+
+const getMetrics = asyncHandler(async (_req, res) => {
+  const [queue, metrics] = await Promise.all([getQueueStats(), Promise.resolve(getMetricsSnapshot())]);
+  res.json({
+    success: true,
+    data: {
+      ...metrics,
+      cache: cache.cacheStats(),
+      queue,
+      recentAlerts: getRecentAlerts(),
+    },
+  });
+});
+
+const listDlqJobs = asyncHandler(async (req, res) => {
+  const q = {};
+  if (req.query.status) q.status = req.query.status;
+  const total = await DeadLetterJob.countDocuments(q);
+  const { page, limit, skip, totalPages } = paginate(req, total);
+  const jobs = await DeadLetterJob.find(q).sort({ createdAt: -1 }).skip(skip).limit(limit).lean();
+  sendList(res, jobs, { page, limit, total, totalPages });
+});
+
+const replayDlq = asyncHandler(async (req, res) => {
+  const doc = await replayDeadLetterJob(req.params.id);
+  if (!doc) throw new ApiError(404, 'Dead-letter job not found', 'NOT_FOUND');
+  await audit(req, 'admin.dlq_replayed', 'DeadLetterJob', doc._id, { jobName: doc.jobName });
+  res.json({ success: true, data: doc });
+});
+
+const resolveDlq = asyncHandler(async (req, res) => {
+  const doc = await DeadLetterJob.findByIdAndUpdate(req.params.id, { status: 'resolved' }, { new: true });
+  if (!doc) throw new ApiError(404, 'Dead-letter job not found', 'NOT_FOUND');
+  await audit(req, 'admin.dlq_resolved', 'DeadLetterJob', doc._id, { jobName: doc.jobName });
+  res.json({ success: true, data: doc });
 });
 
 const platformSettings = asyncHandler(async (req, res) => {
@@ -577,4 +677,4 @@ const platformSettings = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { dashboard, listCompanies, createCompany, getCompany, updateCompany, setCompanyStatus, listPlans, createPlan, updatePlan, listSubscriptions, listSubscriptionPeriods, deleteSubscriptionPeriod, assignSubscription, extendSubscription, setSubscriptionExpiry, listLocations, setLocationActivation, transactions, auditLogs, platformSettings };
+module.exports = { dashboard, listCompanies, createCompany, getCompany, updateCompany, setCompanyStatus, listPlans, createPlan, updatePlan, listSubscriptions, listSubscriptionPeriods, deleteSubscriptionPeriod, assignSubscription, extendSubscription, setSubscriptionExpiry, listLocations, setLocationActivation, transactions, auditLogs, platformSettings, getMetrics, listDlqJobs, replayDlq, resolveDlq };

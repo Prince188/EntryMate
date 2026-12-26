@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, MapPin, ClipboardList, CreditCard, Settings, Menu, X, LogOut, Building2,
-  ScrollText, Wallet, ChevronDown, Bell,
+  ScrollText, Wallet, ChevronDown, Bell, WifiOff, RefreshCw,
 } from 'lucide-react';
+import client from '../api/client';
+import { flushOfflineQueue, listOfflineQueue } from '../utils/offlineDb';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import BrandLogo from './BrandLogo';
@@ -161,6 +163,54 @@ function LiveToastBanner() {
   );
 }
 
+function OfflineSyncPill() {
+  const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+
+  const refreshCount = useCallback(() => {
+    listOfflineQueue().then((items) => setPendingCount(items.length)).catch(() => {});
+  }, []);
+
+  const syncNow = useCallback(async () => {
+    setSyncing(true);
+    try {
+      await flushOfflineQueue(client);
+      refreshCount();
+    } finally {
+      setSyncing(false);
+    }
+  }, [refreshCount]);
+
+  useEffect(() => {
+    refreshCount();
+    const onOnline = () => { setOnline(true); syncNow(); };
+    const onOffline = () => { setOnline(false); refreshCount(); };
+    const onQueue = () => refreshCount();
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('entrymate:offline-queue', onQueue);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('entrymate:offline-queue', onQueue);
+    };
+  }, [refreshCount, syncNow]);
+
+  if (online && pendingCount === 0) return null;
+  return (
+    <button
+      type="button"
+      onClick={online ? syncNow : undefined}
+      title={online ? 'Sync queued offline actions' : 'Offline — gate actions will queue and auto-sync'}
+      className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-900"
+    >
+      {online ? <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} /> : <WifiOff className="h-3 w-3" />}
+      <span>{online ? `Sync ${pendingCount}` : `Offline${pendingCount ? ` (${pendingCount})` : ''}`}</span>
+    </button>
+  );
+}
+
 export function AppLayout({ variant }) {
   const { user, company, logout } = useAuth();
   const navigate = useNavigate();
@@ -205,6 +255,7 @@ export function AppLayout({ variant }) {
               <span className="company-hub-company">{company?.companyName || (isGuard ? 'Security workspace' : 'Company workspace')}</span>
             </div>
             <div className="company-hub-account">
+              <OfflineSyncPill />
               <LiveActivityControl />
               <span className="company-hub-user">{user?.fullName} · {ROLE_LABELS[user?.role] || user?.role}</span>
               <button type="button" onClick={handleLogout} className="company-hub-logout">

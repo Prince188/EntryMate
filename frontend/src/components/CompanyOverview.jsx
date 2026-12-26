@@ -12,7 +12,7 @@ function VisitorIdentity({ item }) {
   const initials = name.split(' ').filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   return <div className="ov-identity">
     <span className="ov-avatar" aria-hidden="true">
-      {item.visitorId?.photograph ? <img src={item.visitorId.photograph} alt="" /> : initials}
+      {item.visitorId?.photograph ? <img src={item.visitorId.photograph} alt="" width={36} height={36} loading="lazy" decoding="async" /> : initials}
     </span>
     <span className="ov-person"><strong>{name}</strong><small>{item.visitorId?.organization || item.referenceId || '—'}</small></span>
   </div>;

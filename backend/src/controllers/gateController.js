@@ -3,7 +3,8 @@ const Company = require('../models/Company');
 const User = require('../models/User');
 const { Location, Gate } = require('../models/LocationGate');
 const { Visitor, VisitorInvitation, GatePass, VisitorLog, ID_PROOF_TYPES } = require('../models/Visitor');
-const { ApiError, asyncHandler, audit, hashWithPepper, startOfDay, endOfDay, requiredPhoneSchema } = require('../utils/helpers');
+const { ApiError, asyncHandler, audit, hashWithPepper, startOfDay, endOfDay, requiredPhoneSchema, cursorPaginateQuery, sendList } = require('../utils/helpers');
+const cache = require('../services/cacheService');
 const { sendEmail } = require('../services/notificationService');
 const { emitScopedVisitorEvents } = require('../services/realtimeService');
 const { expirePastVisits, isOverstayLog, visitWindow, isMultiDayInvitation } = require('../services/visitLifecycleService');
@@ -125,38 +126,26 @@ async function verifyCommon(req, { gateId, via }) {
 }
 
 const MAX_VERIFY_FAILURES = 5;
-const VERIFY_LOCK_MS = 5 * 60 * 1000;
-const verifyFailuresByGuard = new Map();
+const VERIFY_LOCK_SECONDS = 5 * 60;
 
 function guardFailureKey(req) {
-  return `${req.companyId}:${req.user._id}`;
+  return `otp_fail:${req.companyId}:${req.user._id}`;
 }
 
-function assertVerifyNotLocked(req) {
-  const key = guardFailureKey(req);
-  const entry = verifyFailuresByGuard.get(key);
-  if (!entry) return;
-  if (entry.lockedUntil && entry.lockedUntil > Date.now()) {
-    const mins = Math.max(1, Math.ceil((entry.lockedUntil - Date.now()) / 60000));
-    throw new ApiError(429, `Too many wrong OTP attempts. Wait ${mins} minute(s) before trying again.`, 'OTP_LOCKED');
-  }
-  if (entry.lockedUntil && entry.lockedUntil <= Date.now()) {
-    verifyFailuresByGuard.delete(key);
+async function assertVerifyNotLocked(req) {
+  const count = await cache.getJson(guardFailureKey(req));
+  if (typeof count === 'number' && count >= MAX_VERIFY_FAILURES) {
+    throw new ApiError(429, 'Too many wrong OTP attempts. Wait 5 minutes before trying again.', 'OTP_LOCKED');
   }
 }
 
-function recordVerifyFailure(req) {
-  const key = guardFailureKey(req);
-  const now = Date.now();
-  const prev = verifyFailuresByGuard.get(key);
-  const count = (!prev || now - prev.lastAt > VERIFY_LOCK_MS) ? 1 : prev.count + 1;
-  const lockedUntil = count >= MAX_VERIFY_FAILURES ? now + VERIFY_LOCK_MS : 0;
-  verifyFailuresByGuard.set(key, { count, lastAt: now, lockedUntil });
-  return { count, locked: lockedUntil > 0 };
+async function recordVerifyFailure(req) {
+  const count = await cache.incrWithWindow(guardFailureKey(req), VERIFY_LOCK_SECONDS);
+  return { count, locked: count >= MAX_VERIFY_FAILURES };
 }
 
-function clearVerifyFailures(req) {
-  verifyFailuresByGuard.delete(guardFailureKey(req));
+async function clearVerifyFailures(req) {
+  await cache.del(guardFailureKey(req));
 }
 
 async function incrementPassFailure(passId) {
@@ -172,12 +161,12 @@ async function incrementPassFailure(passId) {
 const verifyOtp = asyncHandler(async (req, res) => {
   const { otp, gateId } = z.object({ otp: z.string({ required_error: 'Enter the 6-digit OTP from the visitor pass' }).trim().min(4, 'Enter the 6-digit OTP from the visitor pass').max(12, 'Enter the 6-digit OTP from the visitor pass'), gateId: z.string({ required_error: 'Please select your gate' }).trim().min(1, 'Please select your gate') }).parse(req.body);
   const gate = await verifyCommon(req, { gateId, via: 'otp' });
-  assertVerifyNotLocked(req);
+  await assertVerifyNotLocked(req);
   const otpHash = hashWithPepper(otp.trim());
   // OTPs are per-invitation; find candidate passes in this company with matching hash
   const passes = await GatePass.find({ companyId: req.companyId, otpHash }).lean();
   if (!passes.length) {
-    const { locked } = recordVerifyFailure(req);
+    const { locked } = await recordVerifyFailure(req);
     if (locked) throw new ApiError(429, 'Too many wrong OTP attempts. Wait 5 minutes before trying again.', 'OTP_LOCKED');
     throw new ApiError(400, 'Invalid OTP', 'INVALID_OTP');
   }
@@ -197,7 +186,7 @@ const verifyOtp = asyncHandler(async (req, res) => {
     await incrementPassFailure(pass._id);
     throw err;
   }
-  clearVerifyFailures(req);
+  await clearVerifyFailures(req);
   res.json({
     success: true, data: {
       verified: true, via: 'otp', invitationId: ctx.inv._id, referenceId: ctx.inv.referenceId,
@@ -519,19 +508,24 @@ const currentVisitors = asyncHandler(async (req, res) => {
   const logs = await VisitorLog.find(q).sort({ checkInTime: -1 })
     .populate('visitorId', GUARD_VISITOR_SELECT).populate('entryGateId', 'gateName gateId').populate('exitGateId', 'gateName')
     .populate('checkedInBy', 'fullName').populate('locationId', 'locationName').lean();
+  const invIds = logs.map((l) => l.visitorInvitationId).filter(Boolean);
+  const invDocs = invIds.length
+    ? await VisitorInvitation.find({ _id: { $in: invIds } })
+        .select(GUARD_INVITATION_FIELDS)
+        .populate('hostUserId', GUARD_HOST_FIELDS)
+        .lean()
+    : [];
+  const invById = new Map(invDocs.map((i) => [String(i._id), i]));
   const now = new Date();
-  const invitations = await Promise.all(logs.map(async (log) => {
-    const inv = await VisitorInvitation.findById(log.visitorInvitationId)
-      .select(GUARD_INVITATION_FIELDS)
-      .populate('hostUserId', GUARD_HOST_FIELDS)
-      .lean();
+  const invitations = logs.map((log) => {
+    const inv = invById.get(String(log.visitorInvitationId)) || null;
     return {
       ...log,
       visitorId: { ...sanitizeGuardVisitor(log.visitorId), organization: log.visitorId?.organization || '' },
       invitation: inv,
       isOverstay: isOverstayLog(log, inv, now),
     };
-  }));
+  });
   res.json({ success: true, data: invitations });
 });
 
@@ -658,13 +652,39 @@ const gateHistory = asyncHandler(async (req, res) => {
     if (req.query.from) q.checkInTime.$gte = new Date(req.query.from);
     if (req.query.to) q.checkInTime.$lte = endOfDay(new Date(req.query.to));
   }
-  const logs = await VisitorLog.find(q).sort({ checkInTime: -1 }).limit(200)
+  const attachInvitations = async (logs) => {
+    const invIds = logs.map((l) => l.visitorInvitationId).filter(Boolean);
+    const invDocs = invIds.length
+      ? await VisitorInvitation.find({ _id: { $in: invIds } })
+          .select('referenceId hostUserId visitDate visitEndDate isMultiDay')
+          .populate('hostUserId', GUARD_HOST_FIELDS)
+          .lean()
+      : [];
+    const invById = new Map(invDocs.map((i) => [String(i._id), i]));
+    return logs.map((log) => ({ ...log, invitation: invById.get(String(log.visitorInvitationId)) || null }));
+  };
+  if (req.query.cursor !== undefined) {
+    const result = await cursorPaginateQuery(VisitorLog, q, {
+      cursor: req.query.cursor,
+      limit: req.query.limit || 50,
+      sortField: 'checkInTime',
+      sortOrder: -1,
+      populate: [
+        ['visitorId', 'fullName'],
+        ['entryGateId', 'gateName'],
+        ['exitGateId', 'gateName'],
+        ['checkedInBy', 'fullName'],
+        ['checkedOutBy', 'fullName'],
+        ['locationId', 'locationName'],
+      ],
+    });
+    const data = await attachInvitations(result.items);
+    return sendList(res, data, result.meta);
+  }
+  const logs = await VisitorLog.find(q).sort({ checkInTime: -1 }).limit(Math.min(200, Math.max(1, parseInt(req.query.limit || '200', 10))))
     .populate('visitorId', 'fullName').populate('entryGateId', 'gateName').populate('exitGateId', 'gateName')
     .populate('checkedInBy', 'fullName').populate('checkedOutBy', 'fullName').populate('locationId', 'locationName').lean();
-  const data = await Promise.all(logs.map(async (log) => {
-    const inv = await VisitorInvitation.findById(log.visitorInvitationId).select('referenceId hostUserId visitDate visitEndDate isMultiDay').populate('hostUserId', GUARD_HOST_FIELDS).lean();
-    return { ...log, invitation: inv };
-  }));
+  const data = await attachInvitations(logs);
   res.json({ success: true, data });
 });
 

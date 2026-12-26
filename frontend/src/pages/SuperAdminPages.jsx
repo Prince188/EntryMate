@@ -4,8 +4,9 @@ import client, { apiErrorMessage } from '../api/client';
 import { useSocketEvent } from '../context/SocketContext';
 import { PlatformRenewalRequests } from '../components/RenewalRequests';
 import PlatformDashboard from '../components/PlatformDashboard';
-import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, PhoneInput, Select, Spinner, StatCard, TableWrap, Textarea, Toast, isValidEmail, isValidIndianPhone, phoneDigits, tdCls, thCls, useToast } from '../components/ui';
+import { Badge, Button, Card, ConfirmModal, EmptyState, Field, Input, Modal, PageHeader, PhoneInput, Select, Spinner, StatCard, TableSkeleton, TableWrap, Textarea, Toast, isValidEmail, isValidIndianPhone, phoneDigits, tdCls, thCls, useToast } from '../components/ui';
 import { IN_RUPEE, fmtDate, fmtDateTime, statusLabel } from '../utils/format';
+import { useDebounce } from '../utils/useDebounce';
 
 export function SuperDashboard() {
   const [data, setData] = useState(null);
@@ -26,6 +27,7 @@ export function SuperCompaniesPage() {
   const [items, setItems] = useState(null);
   const [plans, setPlans] = useState([]);
   const [search, setSearch] = useState(''); const [status, setStatus] = useState('');
+  const debouncedSearch = useDebounce(search, 300);
   const [selected, setSelected] = useState(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [editTarget, setEditTarget] = useState(null);
@@ -41,7 +43,7 @@ export function SuperCompaniesPage() {
 
   const load = useCallback(async () => {
     try {
-      const params = { limit: 50 }; if (search) params.search = search; if (status) params.status = status;
+      const params = { limit: 50 }; if (debouncedSearch) params.search = debouncedSearch; if (status) params.status = status;
       const [{ data }, planRes] = await Promise.all([
         client.get('/admin/companies', { params }),
         client.get('/admin/plans').catch(() => ({ data: { data: [] } })),
@@ -49,7 +51,7 @@ export function SuperCompaniesPage() {
       setItems(data.data);
       setPlans(planRes.data.data || []);
     } catch (e) { show(apiErrorMessage(e), 'error'); setItems([]); }
-  }, [search, status, show]);
+  }, [debouncedSearch, status, show]);
   useEffect(() => { load(); }, [load]);
 
   const view = async (id) => {
@@ -118,7 +120,7 @@ export function SuperCompaniesPage() {
         <Select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option><option value="active">Active</option><option value="suspended">Suspended</option></Select>
       </Card>
       <Card>
-        {items === null ? <Spinner /> : items.length === 0 ? <EmptyState icon={Building2} title="No companies found" message="Create the first company workspace to onboard an owner." action={<Button onClick={() => setCreateOpen(true)}><Plus className="h-4 w-4" /> Create Company</Button>} /> : (
+        {items === null ? <TableSkeleton rows={6} cols={7} /> : items.length === 0 ? <EmptyState icon={Building2} title="No companies found" message="Create the first company workspace to onboard an owner." action={<Button onClick={() => setCreateOpen(true)}><Plus className="h-4 w-4" /> Create Company</Button>} /> : (
           <div className="overflow-x-auto">
             <table className="w-full">
               <thead className="bg-zinc-50 border-b border-zinc-200"><tr><th className={thCls}>Company</th><th className={thCls}>Plan</th><th className={thCls}>Subscription</th><th className={thCls}>City</th><th className={thCls}>Status</th><th className={thCls}>Joined</th><th className={thCls}>Actions</th></tr></thead>
